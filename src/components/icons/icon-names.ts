@@ -1,0 +1,13 @@
+export type IconName =
+  | 'spark'
+  | 'chat'
+  | 'lock'
+  | 'search'
+  | 'alert'
+  | 'checklist'
+  | 'repeat'
+  | 'briefcase'
+  | 'headset'
+  | 'bag'
+  | 'gift'
+  | 'users'
