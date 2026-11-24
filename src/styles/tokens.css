@@ -6,8 +6,10 @@
   --color-primary-hover: #265a8b;
   --color-primary-active: #214e79;
   --color-primary-soft: #e9f2fa;
+  --color-primary-hover-soft: #f4f9fd;
   --color-accent: #f39a38;
   --color-accent-hover: #e58a26;
+  --color-accent-active: #d97f1f;
   --color-accent-text: #2b1b06;
   --color-success: #2e9d70;
 
@@ -16,6 +18,8 @@
   --color-surface-muted: #edf2f7;
   --color-border: #e3e9f0;
   --color-border-strong: #cbd8e6;
+  --color-header-bg: rgba(255, 255, 255, 0.92);
+  --color-overlay: rgba(20, 43, 73, 0.32);
 
   --color-text: #263445;
   --color-text-secondary: #78879a;
