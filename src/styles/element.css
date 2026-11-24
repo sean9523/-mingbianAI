@@ -1,0 +1,45 @@
+/**
+ * Element Plus 变量映射（docs/03 第 8.5 节）
+ * 所有值来自 tokens.css，禁止直接使用组件默认蓝色与默认圆角。
+ */
+:root {
+  --el-font-family: var(--font-family-base);
+
+  --el-color-primary: var(--color-primary);
+  --el-color-primary-light-3: var(--color-primary-strong);
+  --el-color-primary-light-5: #6a9ac9;
+  --el-color-primary-light-7: #a8c6e2;
+  --el-color-primary-light-8: #c6dcef;
+  --el-color-primary-light-9: var(--color-primary-soft);
+  --el-color-primary-dark-2: var(--color-primary-hover);
+
+  --el-color-success: var(--color-success);
+  --el-color-warning: var(--color-accent);
+  --el-color-danger: var(--risk-high);
+  --el-color-error: var(--risk-high);
+  --el-color-info: var(--color-text-secondary);
+
+  --el-text-color-primary: var(--color-text);
+  --el-text-color-regular: var(--color-text);
+  --el-text-color-secondary: var(--color-text-body-secondary);
+  --el-text-color-placeholder: var(--color-text-secondary);
+
+  --el-bg-color: var(--color-surface);
+  --el-bg-color-page: var(--color-bg);
+  --el-bg-color-overlay: var(--color-surface);
+
+  --el-border-color: var(--color-border);
+  --el-border-color-light: var(--color-border);
+  --el-border-color-lighter: var(--color-border);
+  --el-border-color-extra-light: var(--color-border);
+  --el-border-color-dark: var(--color-border-strong);
+  --el-border-color-darker: var(--color-border-strong);
+
+  --el-border-radius-base: var(--radius-md);
+  --el-border-radius-small: var(--radius-sm);
+  --el-border-radius-round: var(--radius-pill);
+
+  --el-font-size-base: var(--font-size-body-sm);
+  --el-box-shadow-light: var(--shadow-card);
+  --el-box-shadow: var(--shadow-hover);
+}

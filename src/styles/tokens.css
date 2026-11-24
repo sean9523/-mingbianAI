@@ -1,0 +1,97 @@
+:root {
+  /* ===== 品牌与基础色（docs/03 第 2 节） ===== */
+  --color-navy: #142b49;
+  --color-primary: #3979b9;
+  --color-primary-strong: #2c6499;
+  --color-primary-hover: #265a8b;
+  --color-primary-active: #214e79;
+  --color-primary-soft: #e9f2fa;
+  --color-accent: #f39a38;
+  --color-accent-hover: #e58a26;
+  --color-accent-text: #2b1b06;
+  --color-success: #2e9d70;
+
+  --color-bg: #f4f7fa;
+  --color-surface: #ffffff;
+  --color-surface-muted: #edf2f7;
+  --color-border: #e3e9f0;
+  --color-border-strong: #cbd8e6;
+
+  --color-text: #263445;
+  --color-text-secondary: #78879a;
+  --color-text-body-secondary: #5f6f82;
+  --color-text-inverse: #ffffff;
+
+  /* ===== 风险语义色（docs/03 第 2.2 节） ===== */
+  --risk-high: #c4453d;
+  --risk-high-text: #a93630;
+  --risk-high-bg: #fbeeee;
+  --risk-medium: #d98a1f;
+  --risk-medium-text: #96600f;
+  --risk-medium-bg: #fdf4e5;
+  --risk-low: #2e9d70;
+  --risk-low-text: #237a57;
+  --risk-low-bg: #edf8f3;
+  --risk-unknown: #7c8ba1;
+  --risk-unknown-text: #5f6f82;
+  --risk-unknown-bg: #f2f5f9;
+
+  /* ===== 字体（docs/03 第 3 节） ===== */
+  --font-family-base: 'Inter', 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei',
+    system-ui, -apple-system, sans-serif;
+
+  --font-size-display: 44px;
+  --line-height-display: 56px;
+  --font-size-h1: 32px;
+  --line-height-h1: 44px;
+  --font-size-h2: 24px;
+  --line-height-h2: 34px;
+  --font-size-h3: 18px;
+  --line-height-h3: 28px;
+  --font-size-h4: 16px;
+  --line-height-h4: 24px;
+  --font-size-body: 16px;
+  --line-height-body: 28px;
+  --font-size-body-sm: 14px;
+  --line-height-body-sm: 24px;
+  --font-size-caption: 12px;
+  --line-height-caption: 18px;
+  --font-size-button: 15px;
+  --line-height-button: 20px;
+
+  /* ===== 间距（docs/03 第 4.1 节） ===== */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-20: 80px;
+
+  /* ===== 圆角（docs/03 第 4.2 节） ===== */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-pill: 999px;
+
+  /* ===== 阴影（docs/03 第 4.3 节） ===== */
+  --shadow-card: 0 1px 2px rgba(20, 43, 73, 0.04), 0 8px 24px rgba(20, 43, 73, 0.06);
+  --shadow-hover: 0 4px 12px rgba(20, 43, 73, 0.06), 0 16px 32px rgba(20, 43, 73, 0.1);
+  --shadow-float: 0 8px 32px rgba(20, 43, 73, 0.14);
+
+  /* ===== 布局（docs/03 第 4.4 / 6 节） ===== */
+  --layout-container: 1200px;
+  --layout-container-tablet: 960px;
+  --layout-gutter: 24px;
+  --layout-gutter-mobile: 16px;
+  --header-height: 64px;
+  --header-height-mobile: 56px;
+
+  /* ===== 动效 ===== */
+  --transition-base: 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --focus-ring: 0 0 0 3px rgba(57, 121, 185, 0.3);
+}
