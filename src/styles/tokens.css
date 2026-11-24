@@ -23,6 +23,11 @@
   --color-hero-start: #f7fafd;
   --color-hero-glow: rgba(57, 121, 185, 0.1);
   --color-hero-grid: rgba(20, 43, 73, 0.03);
+  --color-cta-start: #142b49;
+  --color-cta-end: #1d3f66;
+  --color-cta-text: rgba(255, 255, 255, 0.72);
+  --color-cta-grid: rgba(255, 255, 255, 0.05);
+  --color-cta-glow: rgba(57, 121, 185, 0.35);
 
   --color-text: #263445;
   --color-text-secondary: #78879a;

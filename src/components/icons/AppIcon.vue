@@ -87,5 +87,9 @@ defineProps<{
       <circle cx="17" cy="10" r="2.2" />
       <path d="M16.5 14.2c2.4.3 4 1.9 4 4.3" />
     </g>
+
+    <g v-else-if="name === 'arrow'">
+      <path d="M4 12h15M13.5 6.5L20 12l-6.5 5.5" />
+    </g>
   </svg>
 </template>

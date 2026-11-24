@@ -71,6 +71,30 @@ const steps: Step[] = [
   { no: '02', title: 'AI 分析风险', desc: '分析异常要求、可疑语句和风险信号。' },
   { no: '03', title: '查看分析报告', desc: '了解风险等级、原因和防范建议。' },
 ]
+
+interface KnowledgeItem {
+  title: string
+  desc: string
+  icon: IconName
+}
+
+const knowledgeItems: KnowledgeItem[] = [
+  {
+    title: '个人信息保护',
+    desc: '日常如何保护账号、密码和个人资料。',
+    icon: 'lock',
+  },
+  {
+    title: '兼职防骗指南',
+    desc: '识别虚假兼职与刷单返利陷阱。',
+    icon: 'briefcase',
+  },
+  {
+    title: '网络购物安全',
+    desc: '警惕虚假客服、退款链接和异常付款要求。',
+    icon: 'bag',
+  },
+]
 </script>
 
 <template>
@@ -224,6 +248,48 @@ const steps: Step[] = [
       </ol>
 
       <p class="steps__note">以上为产品功能示意，检测能力正在开发中。</p>
+    </div>
+  </section>
+
+  <section class="section section--surface" aria-labelledby="knowledge-title">
+    <div class="container">
+      <div class="section__head-row">
+        <div class="section__head">
+          <span class="eyebrow">知识推荐</span>
+          <h2 id="knowledge-title">多一分了解，少一分风险</h2>
+          <p class="section__lead">从账号保护到购物安全，补齐常见场景的防范常识。</p>
+        </div>
+        <p class="knowledge-note">知识推荐示例</p>
+      </div>
+
+      <div class="knowledge-list">
+        <RouterLink
+          v-for="(item, index) in knowledgeItems"
+          :key="item.title"
+          to="/knowledge"
+          class="knowledge-item"
+        >
+          <span class="knowledge-item__index">0{{ index + 1 }}</span>
+          <span class="knowledge-item__icon">
+            <AppIcon :name="item.icon" />
+          </span>
+          <span class="knowledge-item__body">
+            <h3>{{ item.title }}</h3>
+            <p>{{ item.desc }}</p>
+          </span>
+          <AppIcon name="arrow" class="knowledge-item__arrow" />
+        </RouterLink>
+      </div>
+    </div>
+  </section>
+
+  <section class="cta" aria-labelledby="cta-title">
+    <div class="container cta__inner">
+      <span class="cta__eyebrow">开始检测</span>
+      <h2 id="cta-title">遇到可疑信息？<br />先分析，再行动。</h2>
+      <p class="cta__lead">粘贴一段可疑消息，了解其中的风险信号与可执行的防范建议。</p>
+      <RouterLink to="/detect" class="cta__button">立即检测</RouterLink>
+      <p class="cta__note">无需注册 · 不默认保存原文</p>
     </div>
   </section>
 </template>
@@ -800,6 +866,235 @@ const steps: Step[] = [
 
   .fraud-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.knowledge-note {
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+  color: var(--color-text-secondary);
+}
+
+.knowledge-list {
+  margin-top: var(--space-8);
+  border-top: 1px solid var(--color-border);
+}
+
+.knowledge-item {
+  display: grid;
+  grid-template-columns: 20px 40px minmax(0, 1fr) 20px;
+  align-items: center;
+  gap: var(--space-3);
+  padding-block: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  transition: background-color var(--transition-base);
+}
+
+.knowledge-item:last-child {
+  border-bottom: 0;
+}
+
+.knowledge-item:hover {
+  background-color: var(--color-bg);
+}
+
+.knowledge-item__index {
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: var(--line-height-caption);
+  color: var(--color-text-secondary);
+}
+
+.knowledge-item__icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+  background-color: var(--color-primary-soft);
+  color: var(--color-primary-strong);
+}
+
+.knowledge-item__icon :deep(svg) {
+  width: 22px;
+  height: 22px;
+}
+
+.knowledge-item__body h3 {
+  font-size: 17px;
+  line-height: 26px;
+  font-weight: 600;
+  color: var(--color-navy);
+}
+
+.knowledge-item__body p {
+  margin-top: 2px;
+  font-size: var(--font-size-body-sm);
+  line-height: var(--line-height-body-sm);
+  color: var(--color-text-body-secondary);
+}
+
+.knowledge-item__arrow {
+  width: 20px;
+  height: 20px;
+  color: var(--color-text-secondary);
+  transition:
+    transform var(--transition-base),
+    color var(--transition-base);
+}
+
+.knowledge-item:hover .knowledge-item__arrow {
+  transform: translateX(3px);
+  color: var(--color-primary-strong);
+}
+
+.cta {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  margin-bottom: calc(-1 * var(--space-8));
+  padding-block: var(--space-12);
+  background: linear-gradient(135deg, var(--color-cta-start) 0%, var(--color-cta-end) 100%);
+}
+
+.cta::before {
+  content: '';
+  position: absolute;
+  top: -200px;
+  right: -120px;
+  z-index: 0;
+  width: 520px;
+  height: 520px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--color-cta-glow) 0%, transparent 70%);
+  pointer-events: none;
+}
+
+.cta::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-image:
+    linear-gradient(var(--color-cta-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--color-cta-grid) 1px, transparent 1px);
+  background-size: 28px 28px;
+  pointer-events: none;
+}
+
+.cta__inner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.cta__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  line-height: var(--line-height-caption);
+  letter-spacing: 0.08em;
+  color: var(--color-text-inverse);
+  opacity: 0.8;
+}
+
+.cta__eyebrow::before {
+  content: '';
+  width: 20px;
+  height: 2px;
+  background-color: var(--color-primary);
+}
+
+.cta h2 {
+  margin-top: var(--space-3);
+  font-size: 28px;
+  line-height: 38px;
+  color: var(--color-text-inverse);
+}
+
+.cta__lead {
+  max-width: 560px;
+  margin-top: var(--space-3);
+  font-size: 15px;
+  line-height: 26px;
+  color: var(--color-cta-text);
+}
+
+.cta__button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 48px;
+  margin-top: var(--space-8);
+  padding-inline: var(--space-8);
+  border-radius: var(--radius-md);
+  background-color: var(--color-accent);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-accent-text);
+  transition: background-color var(--transition-base);
+}
+
+.cta__button:hover {
+  background-color: var(--color-accent-hover);
+  color: var(--color-accent-text);
+}
+
+.cta__button:active {
+  background-color: var(--color-accent-active);
+}
+
+.cta__note {
+  margin-top: var(--space-3);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+  color: var(--color-cta-text);
+  opacity: 0.8;
+}
+
+@media (min-width: 768px) {
+  .knowledge-list {
+    margin-top: var(--space-10);
+  }
+
+  .knowledge-item {
+    margin-inline: calc(-1 * var(--space-4));
+    padding-inline: var(--space-4);
+  }
+
+  .cta {
+    margin-bottom: calc(-1 * var(--space-12));
+    padding-block: var(--space-20);
+  }
+
+  .cta__lead {
+    font-size: var(--font-size-body);
+    line-height: var(--line-height-body);
+  }
+}
+
+@media (min-width: 1024px) {
+  .knowledge-item {
+    grid-template-columns: 24px 44px minmax(0, 1fr) 20px;
+    gap: var(--space-5);
+    padding-block: var(--space-5);
+  }
+
+  .knowledge-item__icon {
+    width: 44px;
+    height: 44px;
+  }
+
+  .cta h2 {
+    font-size: 40px;
+    line-height: 52px;
   }
 }
 </style>
