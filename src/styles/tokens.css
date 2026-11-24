@@ -20,6 +20,9 @@
   --color-border-strong: #cbd8e6;
   --color-header-bg: rgba(255, 255, 255, 0.92);
   --color-overlay: rgba(20, 43, 73, 0.32);
+  --color-hero-start: #f7fafd;
+  --color-hero-glow: rgba(57, 121, 185, 0.1);
+  --color-hero-grid: rgba(20, 43, 73, 0.03);
 
   --color-text: #263445;
   --color-text-secondary: #78879a;
