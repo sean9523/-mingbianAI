@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import AppIcon from '@/components/icons/AppIcon.vue'
 import type { IconName } from '@/components/icons/icon-names'
 
@@ -8,12 +8,41 @@ const MIN_LENGTH = 10
 
 const text = ref('')
 const notice = ref('')
+const isConfirmOpen = ref(false)
+const dialogRef = ref<HTMLElement | null>(null)
+const detectButtonRef = ref<HTMLButtonElement | null>(null)
+const confirmButtonRef = ref<HTMLButtonElement | null>(null)
 
 const trimmedLength = computed(() => text.value.trim().length)
-const canSubmit = computed(
-  () => trimmedLength.value >= MIN_LENGTH && trimmedLength.value <= MAX_LENGTH,
+const isOverLimit = computed(() => trimmedLength.value > MAX_LENGTH)
+const isNearLimit = computed(
+  () => trimmedLength.value > MAX_LENGTH - 100 && !isOverLimit.value,
 )
-const isNearLimit = computed(() => text.value.length > MAX_LENGTH - 100)
+const isWhitespaceOnly = computed(
+  () => text.value.length > 0 && trimmedLength.value === 0,
+)
+const canSubmit = computed(
+  () =>
+    trimmedLength.value >= MIN_LENGTH &&
+    trimmedLength.value <= MAX_LENGTH &&
+    !isWhitespaceOnly.value,
+)
+
+const validationMessage = computed(() => {
+  if (isWhitespaceOnly.value) return '内容不能只包含空格或换行，请粘贴具体文本。'
+  if (isOverLimit.value) {
+    return `已超出 2000 字上限 ${trimmedLength.value - MAX_LENGTH} 字，请精简后再提交。`
+  }
+  if (trimmedLength.value > 0 && trimmedLength.value < MIN_LENGTH) {
+    return `还需输入 ${MIN_LENGTH - trimmedLength.value} 个字，至少 10 个字才能开始检测。`
+  }
+  return ''
+})
+
+const validationTone = computed(() => {
+  if (!validationMessage.value) return ''
+  return isWhitespaceOnly.value || isOverLimit.value ? 'is-error' : 'is-hint'
+})
 
 interface SampleItem {
   label: string
@@ -48,10 +77,61 @@ function clearText() {
   notice.value = ''
 }
 
+function handleInput() {
+  notice.value = ''
+}
+
 function handleDetect() {
   if (!canSubmit.value) return
-  notice.value = '智能分析功能将在后续版本接入，当前页面仅完成结构与基础交互。'
+  isConfirmOpen.value = true
+  notice.value = ''
+  nextTick(() => confirmButtonRef.value?.focus())
 }
+
+function closeConfirm() {
+  if (!isConfirmOpen.value) return
+  isConfirmOpen.value = false
+  nextTick(() => detectButtonRef.value?.focus())
+}
+
+function confirmSubmit() {
+  isConfirmOpen.value = false
+  notice.value = '隐私确认已完成。AI 分析功能尚未接入，本次未发送任何内容，也不会生成分析结果。'
+  nextTick(() => detectButtonRef.value?.focus())
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (!isConfirmOpen.value) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    closeConfirm()
+    return
+  }
+  if (event.key !== 'Tab') return
+  const focusable = dialogRef.value?.querySelectorAll<HTMLElement>('button')
+  if (!focusable || focusable.length === 0) return
+  const first = focusable[0]
+  const last = focusable[focusable.length - 1]
+  const active = document.activeElement
+  if (event.shiftKey && active === first) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault()
+    first.focus()
+  }
+}
+
+watch(isConfirmOpen, (open) => {
+  document.body.style.overflow = open ? 'hidden' : ''
+  if (open) document.addEventListener('keydown', onKeydown)
+  else document.removeEventListener('keydown', onKeydown)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKeydown)
+  document.body.style.overflow = ''
+})
 
 interface Tip {
   icon: IconName
@@ -94,11 +174,11 @@ const resultItems = [
             id="detect-input"
             v-model="text"
             class="input-card__textarea"
-            :maxlength="MAX_LENGTH"
             rows="8"
             placeholder="请粘贴聊天记录、招聘信息、购物通知或其他可疑文本……"
-            aria-describedby="detect-counter detect-privacy"
-            @input="notice = ''"
+            aria-describedby="detect-counter detect-privacy detect-validation"
+            :aria-invalid="isOverLimit || isWhitespaceOnly ? 'true' : undefined"
+            @input="handleInput"
           ></textarea>
 
           <div class="input-card__meta">
@@ -122,13 +202,23 @@ const resultItems = [
               <span
                 id="detect-counter"
                 class="input-card__counter"
-                :class="{ 'is-warn': isNearLimit }"
+                :class="{ 'is-warn': isNearLimit, 'is-error': isOverLimit }"
                 aria-live="polite"
               >
                 {{ trimmedLength }} / {{ MAX_LENGTH }}
               </span>
             </div>
           </div>
+
+          <p
+            v-if="validationMessage"
+            id="detect-validation"
+            class="input-card__validation"
+            :class="validationTone"
+            role="status"
+          >
+            {{ validationMessage }}
+          </p>
 
           <div id="detect-privacy" class="privacy-note">
             <AppIcon name="lock" class="privacy-note__icon" />
@@ -138,7 +228,14 @@ const resultItems = [
           </div>
 
           <div class="input-card__actions">
-            <button type="button" class="detect-button" :disabled="!canSubmit" @click="handleDetect">
+            <button
+              ref="detectButtonRef"
+              type="button"
+              class="detect-button"
+              :disabled="!canSubmit"
+              aria-haspopup="dialog"
+              @click="handleDetect"
+            >
               开始检测
             </button>
           </div>
@@ -176,6 +273,36 @@ const resultItems = [
       </div>
     </div>
   </div>
+
+  <Teleport to="body">
+    <div v-if="isConfirmOpen" class="confirm-overlay" @click.self="closeConfirm">
+      <div
+        ref="dialogRef"
+        class="confirm-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="confirm-title"
+        aria-describedby="confirm-desc"
+      >
+        <h2 id="confirm-title">提交前请确认</h2>
+        <p id="confirm-desc" class="confirm-dialog__text">
+          提交后，文本将发送至第三方 AI 服务进行分析。系统不会默认保存原文，请勿提交身份证号、银行卡号、密码等敏感信息。
+        </p>
+        <p class="confirm-dialog__note">当前版本尚未接入 AI 服务，本次操作不会发送任何请求。</p>
+        <div class="confirm-dialog__actions">
+          <button type="button" class="confirm-dialog__cancel" @click="closeConfirm">取消</button>
+          <button
+            ref="confirmButtonRef"
+            type="button"
+            class="confirm-dialog__confirm"
+            @click="confirmSubmit"
+          >
+            确认提交
+          </button>
+        </div>
+      </div>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -357,6 +484,24 @@ const resultItems = [
   color: var(--risk-medium-text);
 }
 
+.input-card__counter.is-error {
+  color: var(--risk-high-text);
+}
+
+.input-card__validation {
+  margin-top: var(--space-2);
+  font-size: 13px;
+  line-height: 21px;
+}
+
+.input-card__validation.is-hint {
+  color: var(--color-text-secondary);
+}
+
+.input-card__validation.is-error {
+  color: var(--risk-high-text);
+}
+
 .privacy-note {
   display: flex;
   align-items: flex-start;
@@ -520,6 +665,89 @@ const resultItems = [
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);
   color: var(--color-text-secondary);
+}
+
+.confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+  background-color: var(--color-overlay);
+}
+
+.confirm-dialog {
+  width: min(480px, 100%);
+  padding: var(--space-6);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow-float);
+}
+
+.confirm-dialog h2 {
+  font-size: var(--font-size-h3);
+  line-height: var(--line-height-h3);
+  color: var(--color-navy);
+}
+
+.confirm-dialog__text {
+  margin-top: var(--space-3);
+  font-size: 14px;
+  line-height: 24px;
+  color: var(--color-text-body-secondary);
+}
+
+.confirm-dialog__note {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+  color: var(--color-text-secondary);
+}
+
+.confirm-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+}
+
+.confirm-dialog__actions button {
+  min-width: 96px;
+  height: 40px;
+  padding-inline: var(--space-5);
+  border-radius: var(--radius-md);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--transition-base);
+}
+
+.confirm-dialog__cancel {
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-surface);
+  color: var(--color-navy);
+}
+
+.confirm-dialog__cancel:hover {
+  background-color: var(--color-bg);
+}
+
+.confirm-dialog__confirm {
+  border: none;
+  background-color: var(--color-primary-strong);
+  color: var(--color-text-inverse);
+}
+
+.confirm-dialog__confirm:hover {
+  background-color: var(--color-primary-hover);
+}
+
+.confirm-dialog__confirm:active {
+  background-color: var(--color-primary-active);
 }
 
 @media (min-width: 768px) {
