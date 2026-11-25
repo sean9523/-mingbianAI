@@ -74,10 +74,6 @@ const samples: SampleItem[] = [
 ]
 
 function resetOutcome() {
-  if (analysisTimer) {
-    clearTimeout(analysisTimer)
-    analysisTimer = null
-  }
   if (store.status !== 'idle') store.reset()
 }
 
@@ -109,31 +105,17 @@ function closeConfirm() {
 
 function confirmSubmit() {
   isConfirmOpen.value = false
-  runPlaceholderAnalysis()
+  void runAnalysis()
   nextTick(() => detectButtonRef.value?.focus())
 }
 
-let analysisTimer: ReturnType<typeof setTimeout> | null = null
-
-/** 开发占位流程：只验证状态流转，不发送请求、不生成分析结果 */
-function runPlaceholderAnalysis() {
-  if (!canSubmit.value) return
-  if (!store.startAnalysis()) return
-  if (analysisTimer) clearTimeout(analysisTimer)
-  analysisTimer = setTimeout(() => {
-    analysisTimer = null
-    store.failAnalysis({
-      code: 'AI_UNAVAILABLE',
-      message: 'AI 分析服务尚未接入，本次未进行真实分析，也未生成分析结果。',
-    })
-  }, 900)
+/** 真实分析流程：输入校验与隐私确认通过后交由 Store 发起请求 */
+async function runAnalysis() {
+  if (!canSubmit.value || store.isAnalyzing) return
+  await store.analyze(text.value)
 }
 
 function resetDevState() {
-  if (analysisTimer) {
-    clearTimeout(analysisTimer)
-    analysisTimer = null
-  }
   store.reset()
 }
 
@@ -208,10 +190,6 @@ watch(isConfirmOpen, (open) => {
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
   document.body.style.overflow = ''
-  if (analysisTimer) {
-    clearTimeout(analysisTimer)
-    analysisTimer = null
-  }
 })
 
 interface Tip {
@@ -312,7 +290,7 @@ const resultItems = [
           <div id="detect-privacy" class="privacy-note">
             <AppIcon name="lock" class="privacy-note__icon" />
             <p>
-              提交检测后，文本将发送至第三方 AI 服务进行分析。系统不会默认保存原文，请勿提交身份证号、银行卡号、密码等敏感信息。
+              提交检测后，文本将发送至第三方 AI 服务进行分析。本项目不主动保存原文，第三方服务对数据的处理遵循其服务商政策，请勿提交身份证号、银行卡号、密码等敏感信息。
             </p>
           </div>
 
@@ -331,7 +309,7 @@ const resultItems = [
           </div>
 
           <p v-if="store.isAnalyzing" class="status-line" role="status">
-            正在处理提交（当前版本不会发送任何请求）…
+            正在分析，请稍候…通常需要数秒。
           </p>
 
           <div v-if="store.status === 'error' && store.error" class="error-card" role="alert">
@@ -340,13 +318,17 @@ const resultItems = [
               <p class="error-card__title">未能完成分析</p>
               <p class="error-card__text">{{ store.error.message }}</p>
             </div>
-            <button type="button" class="error-card__retry" @click="runPlaceholderAnalysis">
+            <button type="button" class="error-card__retry" @click="runAnalysis">
               重试
             </button>
           </div>
 
           <p v-if="store.status === 'success'" class="status-line" role="status">
-            已生成开发占位结果。
+            {{
+              store.result?.degraded
+                ? 'AI 服务暂不可用，已使用本地规则完成初步判断。'
+                : '分析完成。'
+            }}
             <RouterLink to="/report" class="status-line__link">查看报告</RouterLink>
           </p>
         </section>
@@ -381,7 +363,7 @@ const resultItems = [
       </div>
 
       <section v-if="isDev" class="dev-panel" aria-label="开发环境测试入口">
-        <p class="dev-panel__label">开发环境测试入口 · 不会发送任何请求</p>
+        <p class="dev-panel__label">开发环境测试入口 · 仅使用本地占位数据</p>
         <div class="dev-panel__actions">
           <button type="button" :disabled="store.isAnalyzing" @click="simulateSuccess">
             写入占位结果并查看报告
@@ -412,7 +394,9 @@ const resultItems = [
         <p id="confirm-desc" class="confirm-dialog__text">
           提交后，文本将发送至第三方 AI 服务进行分析。系统不会默认保存原文，请勿提交身份证号、银行卡号、密码等敏感信息。
         </p>
-        <p class="confirm-dialog__note">当前版本尚未接入 AI 服务，本次操作不会发送任何请求。</p>
+        <p class="confirm-dialog__note">
+          确认后将调用 AI 分析服务，文本仅用于本次分析。本项目不主动保存原文，第三方服务的数据处理遵循其服务商政策。
+        </p>
         <div class="confirm-dialog__actions">
           <button type="button" class="confirm-dialog__cancel" @click="closeConfirm">取消</button>
           <button

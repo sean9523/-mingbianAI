@@ -30,6 +30,9 @@ dist-ssr
 
 # Netlify
 .netlify
+netlify/build/
+netlify/functions/*.zip
+netlify/functions/manifest.json
 
 # 本地截图（不提交）
 .screenshots/
