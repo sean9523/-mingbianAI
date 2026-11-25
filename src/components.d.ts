@@ -16,6 +16,8 @@ declare module 'vue' {
     AppIcon: typeof import('./components/icons/AppIcon.vue')['default']
     CaseCard: typeof import('./components/business/CaseCard.vue')['default']
     CaseDrawer: typeof import('./components/business/CaseDrawer.vue')['default']
+    KnowledgeCard: typeof import('./components/business/KnowledgeCard.vue')['default']
+    KnowledgeDrawer: typeof import('./components/business/KnowledgeDrawer.vue')['default']
     RiskPreviewCard: typeof import('./components/business/RiskPreviewCard.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']

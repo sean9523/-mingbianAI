@@ -3,6 +3,7 @@ import RiskPreviewCard from '@/components/business/RiskPreviewCard.vue'
 import AppIcon from '@/components/icons/AppIcon.vue'
 import type { IconName } from '@/components/icons/icon-names'
 import type { ScamType } from '@/types/detection'
+import type { KnowledgeCategory } from '@/types/knowledge'
 
 const trustItems = ['AI 智能分析', '原文不保存', '不记录日志']
 
@@ -79,6 +80,7 @@ interface KnowledgeItem {
   title: string
   desc: string
   icon: IconName
+  category: KnowledgeCategory
 }
 
 const knowledgeItems: KnowledgeItem[] = [
@@ -86,16 +88,19 @@ const knowledgeItems: KnowledgeItem[] = [
     title: '个人信息保护',
     desc: '日常如何保护账号、密码和个人资料。',
     icon: 'lock',
+    category: 'privacy',
   },
   {
     title: '兼职防骗指南',
     desc: '识别虚假兼职与刷单返利陷阱。',
     icon: 'briefcase',
+    category: 'job',
   },
   {
     title: '网络购物安全',
     desc: '警惕虚假客服、退款链接和异常付款要求。',
     icon: 'bag',
+    category: 'shopping',
   },
 ]
 </script>
@@ -274,7 +279,7 @@ const knowledgeItems: KnowledgeItem[] = [
         <RouterLink
           v-for="(item, index) in knowledgeItems"
           :key="item.title"
-          to="/knowledge"
+          :to="{ path: '/knowledge', query: { category: item.category } }"
           class="knowledge-item"
         >
           <span class="knowledge-item__index">0{{ index + 1 }}</span>
