@@ -1,13 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import AppIcon from '@/components/icons/AppIcon.vue'
 import type { IconName } from '@/components/icons/icon-names'
+import { useDetectionStore } from '@/stores/detection'
+import type { DetectionResult } from '@/types/detection'
 
 const MAX_LENGTH = 2000
 const MIN_LENGTH = 10
 
+const router = useRouter()
+const store = useDetectionStore()
+const isDev = import.meta.env.DEV
+
 const text = ref('')
-const notice = ref('')
 const isConfirmOpen = ref(false)
 const dialogRef = ref<HTMLElement | null>(null)
 const detectButtonRef = ref<HTMLButtonElement | null>(null)
@@ -67,24 +73,31 @@ const samples: SampleItem[] = [
   },
 ]
 
+function resetOutcome() {
+  if (analysisTimer) {
+    clearTimeout(analysisTimer)
+    analysisTimer = null
+  }
+  if (store.status !== 'idle') store.reset()
+}
+
 function applySample(sample: SampleItem) {
   text.value = sample.content
-  notice.value = ''
+  resetOutcome()
 }
 
 function clearText() {
   text.value = ''
-  notice.value = ''
+  resetOutcome()
 }
 
 function handleInput() {
-  notice.value = ''
+  resetOutcome()
 }
 
 function handleDetect() {
-  if (!canSubmit.value) return
+  if (!canSubmit.value || store.isAnalyzing) return
   isConfirmOpen.value = true
-  notice.value = ''
   nextTick(() => confirmButtonRef.value?.focus())
 }
 
@@ -96,8 +109,72 @@ function closeConfirm() {
 
 function confirmSubmit() {
   isConfirmOpen.value = false
-  notice.value = '隐私确认已完成。AI 分析功能尚未接入，本次未发送任何内容，也不会生成分析结果。'
+  runPlaceholderAnalysis()
   nextTick(() => detectButtonRef.value?.focus())
+}
+
+let analysisTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 开发占位流程：只验证状态流转，不发送请求、不生成分析结果 */
+function runPlaceholderAnalysis() {
+  if (!canSubmit.value) return
+  if (!store.startAnalysis()) return
+  if (analysisTimer) clearTimeout(analysisTimer)
+  analysisTimer = setTimeout(() => {
+    analysisTimer = null
+    store.failAnalysis({
+      code: 'AI_UNAVAILABLE',
+      message: 'AI 分析服务尚未接入，本次未进行真实分析，也未生成分析结果。',
+    })
+  }, 900)
+}
+
+function resetDevState() {
+  if (analysisTimer) {
+    clearTimeout(analysisTimer)
+    analysisTimer = null
+  }
+  store.reset()
+}
+
+function createMockResult(): DetectionResult {
+  return {
+    riskLevel: 'unknown',
+    evidences: [
+      {
+        text: '开发环境占位片段，未读取你的输入内容。',
+        reason: '仅用于验证数据结构与页面衔接。',
+      },
+    ],
+    reasons: [
+      {
+        title: '开发占位数据',
+        detail: '本轮尚未接入 AI 分析，这是用于验证状态流转的示例数据。',
+      },
+    ],
+    suggestions: [
+      '接入真实分析后，这里将展示可执行的防范建议。',
+      '遇到可疑信息时，请通过官方渠道核实。',
+    ],
+    summary: '本结果由开发环境占位入口生成，不代表对你输入的判断，也不构成任何风险结论。',
+    engine: 'rule',
+    degraded: true,
+    createdAt: new Date().toISOString(),
+  }
+}
+
+function simulateSuccess() {
+  if (!canSubmit.value || store.isAnalyzing) return
+  store.setResult(createMockResult(), { mock: true })
+  router.push('/report')
+}
+
+function simulateFailure() {
+  if (store.isAnalyzing) return
+  store.failAnalysis({
+    code: 'AI_TIMEOUT',
+    message: '开发占位：模拟分析超时，未生成结果。',
+  })
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -131,6 +208,10 @@ watch(isConfirmOpen, (open) => {
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
   document.body.style.overflow = ''
+  if (analysisTimer) {
+    clearTimeout(analysisTimer)
+    analysisTimer = null
+  }
 })
 
 interface Tip {
@@ -178,6 +259,7 @@ const resultItems = [
             placeholder="请粘贴聊天记录、招聘信息、购物通知或其他可疑文本……"
             aria-describedby="detect-counter detect-privacy detect-validation"
             :aria-invalid="isOverLimit || isWhitespaceOnly ? 'true' : undefined"
+            :readonly="store.isAnalyzing"
             @input="handleInput"
           ></textarea>
 
@@ -189,6 +271,7 @@ const resultItems = [
                 :key="sample.label"
                 type="button"
                 class="samples__chip"
+                :disabled="store.isAnalyzing"
                 @click="applySample(sample)"
               >
                 {{ sample.label }}
@@ -196,7 +279,13 @@ const resultItems = [
             </div>
 
             <div class="input-card__count">
-              <button v-if="text" type="button" class="input-card__clear" @click="clearText">
+              <button
+                v-if="text"
+                type="button"
+                class="input-card__clear"
+                :disabled="store.isAnalyzing"
+                @click="clearText"
+              >
                 清空
               </button>
               <span
@@ -232,15 +321,34 @@ const resultItems = [
               ref="detectButtonRef"
               type="button"
               class="detect-button"
-              :disabled="!canSubmit"
+              :disabled="!canSubmit || store.isAnalyzing"
+              :aria-busy="store.isAnalyzing"
               aria-haspopup="dialog"
               @click="handleDetect"
             >
-              开始检测
+              {{ store.isAnalyzing ? '处理中…' : '开始检测' }}
             </button>
           </div>
 
-          <p v-if="notice" class="input-card__notice" role="status">{{ notice }}</p>
+          <p v-if="store.isAnalyzing" class="status-line" role="status">
+            正在处理提交（当前版本不会发送任何请求）…
+          </p>
+
+          <div v-if="store.status === 'error' && store.error" class="error-card" role="alert">
+            <AppIcon name="alert" class="error-card__icon" />
+            <div class="error-card__body">
+              <p class="error-card__title">未能完成分析</p>
+              <p class="error-card__text">{{ store.error.message }}</p>
+            </div>
+            <button type="button" class="error-card__retry" @click="runPlaceholderAnalysis">
+              重试
+            </button>
+          </div>
+
+          <p v-if="store.status === 'success'" class="status-line" role="status">
+            已生成开发占位结果。
+            <RouterLink to="/report" class="status-line__link">查看报告</RouterLink>
+          </p>
         </section>
 
         <aside class="detect-side">
@@ -271,6 +379,22 @@ const resultItems = [
           </section>
         </aside>
       </div>
+
+      <section v-if="isDev" class="dev-panel" aria-label="开发环境测试入口">
+        <p class="dev-panel__label">开发环境测试入口 · 不会发送任何请求</p>
+        <div class="dev-panel__actions">
+          <button type="button" :disabled="store.isAnalyzing" @click="simulateSuccess">
+            写入占位结果并查看报告
+          </button>
+          <button type="button" :disabled="store.isAnalyzing" @click="simulateFailure">
+            模拟分析失败
+          </button>
+          <button type="button" @click="resetDevState">重置状态</button>
+        </div>
+        <p class="dev-panel__note">
+          占位结果的风险等级固定为「无法判断」，engine 为本地规则，仅用于验证状态与页面衔接。
+        </p>
+      </section>
     </div>
   </div>
 
@@ -451,6 +575,12 @@ const resultItems = [
   background-color: var(--color-primary-soft);
 }
 
+.samples__chip:disabled,
+.input-card__clear:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .input-card__count {
   display: flex;
   align-items: center;
@@ -562,14 +692,124 @@ const resultItems = [
   cursor: not-allowed;
 }
 
-.input-card__notice {
+.status-line {
+  margin-top: var(--space-3);
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--color-text-secondary);
+}
+
+.status-line__link {
+  color: var(--color-primary-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.error-card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
   margin-top: var(--space-3);
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md);
-  background-color: var(--color-surface-muted);
-  font-size: 13px;
+  background-color: var(--risk-high-bg);
+}
+
+.error-card__icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  color: var(--risk-high);
+}
+
+.error-card__body {
+  flex: 1;
+}
+
+.error-card__title {
+  font-size: 14px;
+  font-weight: 600;
   line-height: 22px;
-  color: var(--color-text-body-secondary);
+  color: var(--risk-high-text);
+}
+
+.error-card__text {
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--risk-high-text);
+}
+
+.error-card__retry {
+  flex: none;
+  height: 32px;
+  padding-inline: var(--space-3);
+  border: 1px solid var(--risk-high);
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--risk-high-text);
+  cursor: pointer;
+  transition: background-color var(--transition-base);
+}
+
+.error-card__retry:hover {
+  background-color: var(--color-surface);
+}
+
+.dev-panel {
+  margin-top: var(--space-6);
+  padding: var(--space-4);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-muted);
+}
+
+.dev-panel__label {
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  line-height: var(--line-height-caption);
+  letter-spacing: 0.04em;
+  color: var(--color-text-secondary);
+}
+
+.dev-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.dev-panel__actions button {
+  height: 32px;
+  padding-inline: var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface);
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--color-primary-strong);
+  cursor: pointer;
+  transition: background-color var(--transition-base);
+}
+
+.dev-panel__actions button:hover:not(:disabled) {
+  background-color: var(--color-primary-soft);
+}
+
+.dev-panel__actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.dev-panel__note {
+  margin-top: var(--space-2);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+  color: var(--color-text-secondary);
 }
 
 .detect-side {
