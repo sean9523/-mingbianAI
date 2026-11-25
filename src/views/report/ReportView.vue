@@ -1,23 +1,213 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useRouter } from 'vue-router'
+import AppIcon from '@/components/icons/AppIcon.vue'
+import type { IconName } from '@/components/icons/icon-names'
 import { useDetectionStore } from '@/stores/detection'
-import type { AnalysisEngine, RiskLevel } from '@/types/detection'
+import { caseList } from '@/data/cases'
+import { knowledgeList } from '@/data/knowledge'
+import { SCAM_TYPE_LIST } from '@/data/scam-types'
+import type { RiskLevel, ScamType } from '@/types/detection'
+import type { ScamCase } from '@/types/case'
+import type { KnowledgeArticle, KnowledgeCategory } from '@/types/knowledge'
 
+const MAX_EVIDENCES = 5
+const MAX_CASES = 2
+const MAX_ARTICLES = 2
+
+const router = useRouter()
 const store = useDetectionStore()
 
-const riskLabels: Record<RiskLevel, string> = {
-  high: '高风险',
-  medium: '中风险',
-  low: '低风险',
-  unknown: '无法判断',
+interface RiskMeta {
+  label: string
+  icon: IconName
+  desc: string
 }
 
-const engineLabels: Record<AnalysisEngine, string> = {
-  ai: 'AI 智能分析',
-  rule: '本地规则初步判断',
+/** 四档等级文案：只描述风险特征与行动建议，不换算成概率或分数 */
+const RISK_META: Record<RiskLevel, RiskMeta> = {
+  high: {
+    label: '高风险',
+    icon: 'alert',
+    desc: '文本中存在多个典型诈骗信号，建议立即停止沟通与转账，先通过官方渠道核实。',
+  },
+  medium: {
+    label: '中风险',
+    icon: 'alert',
+    desc: '文本中出现了需要警惕的风险信号，建议先核实对方身份与信息来源，不要急于付款。',
+  },
+  low: {
+    label: '低风险',
+    icon: 'checklist',
+    desc: '暂未发现明显诈骗特征，但仍需保持警惕，涉及转账、验证码时应谨慎处理。',
+  },
+  unknown: {
+    label: '无法判断',
+    icon: 'search',
+    desc: '当前信息不足以给出风险等级，建议补充更多上下文重新检测，或通过官方渠道核实。',
+  },
 }
+
+const ENGINE_LABELS = {
+  ai: 'AI 智能分析',
+  rule: '本地规则初步分析',
+} as const
+
+/** 诈骗类型 → 知识分类（用于关联阅读推荐） */
+const CATEGORY_BY_TYPE: Record<ScamType, KnowledgeCategory> = {
+  'brush-order': 'job',
+  'fake-job': 'job',
+  'fake-service': 'shopping',
+  'fake-shopping': 'shopping',
+  'fake-lottery': 'shopping',
+  impersonation: 'privacy',
+}
+
+/** 类型关键词：仅在结果缺少 type 字段时，用于从检测文本中推断关联场景 */
+const TYPE_KEYWORDS: Record<ScamType, string[]> = {
+  'brush-order': ['刷单', '返利', '垫付', '做任务', '日赚', '佣金', '首单', '点赞'],
+  'fake-job': ['兼职', '招聘', '入职', '押金', '培训费', '培训贷', '高薪', '月薪', '面试'],
+  'fake-service': ['客服', '退款', '订单异常', '验证码', '屏幕共享', '解冻', '安全账户', '理赔'],
+  'fake-shopping': ['低价', '私下交易', '先付款', '定金', '代购', '二手', '链接付款'],
+  'fake-lottery': ['中奖', '领奖', '幸运用户', '保证金', '手续费', '税费', '运费', '抽奖'],
+  impersonation: ['熟人', '领导', '老师', '同学', '借钱', '救急', '帮忙付款'],
+}
+
+const scamTypeLabels = new Map<ScamType, string>(
+  SCAM_TYPE_LIST.map((item): [ScamType, string] => [item.value, item.label]),
+)
+
+const categoryLabels = new Map<KnowledgeCategory, string>([
+  ['privacy', '个人信息保护'],
+  ['job', '兼职与求职安全'],
+  ['shopping', '网络购物安全'],
+])
 
 const result = computed(() => store.result)
+
+const level = computed<RiskMeta>(() =>
+  result.value ? RISK_META[result.value.riskLevel] : RISK_META.unknown,
+)
+
+const isDegraded = computed(() => {
+  const current = result.value
+  if (!current) return false
+  return current.degraded || current.engine === 'rule'
+})
+
+const detectedAt = computed(() => formatDateTime(result.value?.createdAt))
+
+const visibleEvidences = computed(() => {
+  const current = result.value
+  if (!current) return []
+  return current.evidences.slice(0, MAX_EVIDENCES)
+})
+
+const primarySuggestion = computed(() => result.value?.suggestions[0] ?? '')
+
+/** 识别结果中出现的诈骗类型：优先使用结构化字段，其次按关键词从检测文本推断 */
+const matchedTypes = computed<ScamType[]>(() => {
+  const current = result.value
+  if (!current) return []
+
+  const ordered: ScamType[] = []
+  const push = (type?: ScamType) => {
+    if (type && !ordered.includes(type)) ordered.push(type)
+  }
+  current.evidences.forEach((item) => push(item.type))
+  current.reasons.forEach((item) => push(item.type))
+  if (ordered.length > 0) return ordered
+
+  const haystack = [
+    ...current.evidences.map((item) => `${item.text} ${item.reason}`),
+    ...current.reasons.map((item) => `${item.title} ${item.detail}`),
+    current.summary,
+  ].join('\n')
+
+  return SCAM_TYPE_LIST.map((meta) => ({
+    type: meta.value,
+    score: TYPE_KEYWORDS[meta.value].filter((term) => haystack.includes(term)).length,
+  }))
+    .filter((item) => item.score > 0)
+    .sort((left, right) => right.score - left.score)
+    .map((item) => item.type)
+})
+
+const relatedCases = computed<ScamCase[]>(() => {
+  const types = matchedTypes.value
+  if (types.length === 0) return []
+
+  const picked: ScamCase[] = []
+  for (const type of types) {
+    for (const item of caseList) {
+      if (item.type !== type) continue
+      if (picked.length >= MAX_CASES) break
+      if (picked.some((existing) => existing.id === item.id)) continue
+      picked.push(item)
+    }
+    if (picked.length >= MAX_CASES) break
+  }
+  return picked
+})
+
+const relatedArticles = computed<KnowledgeArticle[]>(() => {
+  const types = matchedTypes.value
+  if (types.length === 0) return []
+
+  const current = result.value
+  const haystack = current
+    ? [
+        ...current.evidences.map((item) => `${item.text} ${item.reason}`),
+        ...current.reasons.map((item) => `${item.title} ${item.detail}`),
+        current.summary,
+      ].join('\n')
+    : ''
+
+  const categories: KnowledgeCategory[] = []
+  types.forEach((type) => {
+    const category = CATEGORY_BY_TYPE[type]
+    if (!categories.includes(category)) categories.push(category)
+  })
+
+  const picked: KnowledgeArticle[] = []
+  for (const category of categories) {
+    if (picked.length >= MAX_ARTICLES) break
+    const inCategory = knowledgeList.filter((item) => item.category === category)
+    const keywordHit = inCategory.find((item) =>
+      item.keywords.some((keyword) => haystack.includes(keyword)),
+    )
+    const chosen = keywordHit ?? inCategory[0]
+    if (chosen && !picked.some((existing) => existing.id === chosen.id)) {
+      picked.push(chosen)
+    }
+  }
+  return picked
+})
+
+const hasRelated = computed(
+  () => relatedCases.value.length > 0 || relatedArticles.value.length > 0,
+)
+
+function typeLabel(type?: ScamType) {
+  return type ? (scamTypeLabels.get(type) ?? '') : ''
+}
+
+function knowledgeCategoryLabel(category: KnowledgeCategory) {
+  return categoryLabels.get(category) ?? ''
+}
+
+function formatDateTime(raw?: string): string {
+  if (!raw) return ''
+  const date = new Date(raw)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function restart() {
+  store.reset()
+  void router.push('/detect')
+}
 </script>
 
 <template>
@@ -27,42 +217,196 @@ const result = computed(() => store.result)
         <span class="eyebrow">分析结果</span>
         <h1>风险分析报告</h1>
         <p class="report-meta">
-          分析方式：{{ engineLabels[result.engine] }}
-          <span v-if="result.degraded">（已降级）</span>
+          分析方式：{{ ENGINE_LABELS[result.engine] }}
+          <template v-if="detectedAt">· 检测时间：{{ detectedAt }}</template>
         </p>
       </header>
 
-      <p v-if="store.isMockResult" class="report-banner" role="status">
+      <p v-if="store.isMockResult" class="report-banner report-banner--mock" role="status">
         开发占位数据，非真实分析结果，不代表对输入内容的判断。
       </p>
+      <p v-if="isDegraded" class="report-banner report-banner--degraded" role="status">
+        当前结果由本地规则初步分析生成，未能完成 AI 深度分析，仅供参考。
+      </p>
 
-      <section class="report-card" aria-label="检测结果概览">
-        <p class="report-level" :data-level="result.riskLevel">
-          {{ riskLabels[result.riskLevel] }}
-        </p>
-        <p class="report-summary">{{ result.summary }}</p>
+      <div class="report-body">
+        <section
+          class="overview-card"
+          :data-level="result.riskLevel"
+          aria-labelledby="overview-title"
+        >
+          <div class="overview-card__head">
+            <span class="level-badge" :data-level="result.riskLevel">
+              <AppIcon :name="level.icon" class="level-badge__icon" />
+              {{ level.label }}
+            </span>
+            <span class="overview-card__engine">{{ ENGINE_LABELS[result.engine] }}</span>
+          </div>
+          <h2 id="overview-title" class="overview-card__title">
+            当前风险等级：{{ level.label }}
+          </h2>
+          <p class="overview-card__desc">{{ level.desc }}</p>
+          <div v-if="primarySuggestion" class="overview-card__primary">
+            <span class="overview-card__primary-label">首要建议</span>
+            <p>{{ primarySuggestion }}</p>
+          </div>
+        </section>
 
-        <dl class="report-stats">
-          <div>
-            <dt>可疑语句</dt>
-            <dd>{{ result.evidences.length }} 条</dd>
-          </div>
-          <div>
-            <dt>风险原因</dt>
-            <dd>{{ result.reasons.length }} 条</dd>
-          </div>
-          <div>
-            <dt>防范建议</dt>
-            <dd>{{ result.suggestions.length }} 条</dd>
-          </div>
-        </dl>
-      </section>
+        <section class="report-section evidences" aria-labelledby="evidences-title">
+          <header class="report-section__head">
+            <h2 id="evidences-title">可疑语句</h2>
+            <span class="report-section__count">
+              共 {{ result.evidences.length }} 条
+              <template v-if="result.evidences.length > MAX_EVIDENCES">
+                · 展示前 {{ MAX_EVIDENCES }} 条
+              </template>
+            </span>
+          </header>
+          <ul v-if="visibleEvidences.length" class="evidence-list">
+            <li
+              v-for="(item, index) in visibleEvidences"
+              :key="`${index}-${item.text}`"
+              class="evidence-item"
+            >
+              <p class="evidence-item__text">「{{ item.text }}」</p>
+              <p class="evidence-item__reason">{{ item.reason }}</p>
+              <span v-if="item.type" class="evidence-item__tag">{{ typeLabel(item.type) }}</span>
+            </li>
+          </ul>
+          <p v-else class="report-empty">
+            本次分析没有提取到具体可疑语句。可以对照下方建议，逐项核对对方身份、付款要求与链接来源。
+          </p>
+        </section>
 
-      <p class="report-note">完整报告页面将在后续版本提供。分析结果仅供参考，不能替代人工判断。</p>
-      <RouterLink to="/detect" class="report-back">重新检测</RouterLink>
+        <section class="report-section reasons" aria-labelledby="reasons-title">
+          <header class="report-section__head">
+            <h2 id="reasons-title">风险原因</h2>
+            <span class="report-section__count">共 {{ result.reasons.length }} 条</span>
+          </header>
+          <ul v-if="result.reasons.length" class="reason-list">
+            <li
+              v-for="(item, index) in result.reasons"
+              :key="`${index}-${item.title}`"
+              class="reason-item"
+            >
+              <h3>
+                {{ item.title }}
+                <span v-if="item.type" class="reason-item__tag">{{ typeLabel(item.type) }}</span>
+              </h3>
+              <p>{{ item.detail }}</p>
+            </li>
+          </ul>
+          <p v-else class="report-empty">
+            本次分析没有给出具体的风险原因。若仍有疑虑，建议补充更多上下文后重新检测。
+          </p>
+        </section>
+
+        <section class="report-section analysis" aria-labelledby="analysis-title">
+          <header class="report-section__head">
+            <h2 id="analysis-title">综合分析</h2>
+          </header>
+          <p class="analysis-text">{{ result.summary }}</p>
+          <div class="disclaimer">
+            <p>以上结果由{{ ENGINE_LABELS[result.engine] }}生成，仅供风险参考，不构成事实认定或法律意见。</p>
+            <p>
+              分析可能存在误判或漏判；即使显示低风险，也不代表一定安全。无法确认时，请通过官方渠道核实；
+              如已遭受损失，请及时拨打 110 或 96110 反诈专线，并保留聊天记录与转账凭证。
+            </p>
+          </div>
+        </section>
+
+        <section class="report-section suggestions" aria-labelledby="suggestions-title">
+          <header class="report-section__head">
+            <h2 id="suggestions-title">防范建议</h2>
+            <span class="report-section__count">共 {{ result.suggestions.length }} 条</span>
+          </header>
+          <ol v-if="result.suggestions.length" class="suggestion-list">
+            <li
+              v-for="(item, index) in result.suggestions"
+              :key="`${index}-${item}`"
+              class="suggestion-item"
+              :class="{ 'is-primary': index === 0 }"
+            >
+              <span class="suggestion-item__no">{{ index + 1 }}</span>
+              <p>{{ item }}</p>
+              <span v-if="index === 0" class="suggestion-item__flag">优先</span>
+            </li>
+          </ol>
+          <p v-else class="report-empty">
+            本次分析没有返回具体建议。请保持警惕，不要向陌生人转账，也不要提供验证码或密码。
+          </p>
+        </section>
+
+        <section class="report-section related" aria-labelledby="related-title">
+          <header class="report-section__head">
+            <h2 id="related-title">关联推荐</h2>
+          </header>
+
+          <template v-if="hasRelated">
+            <div v-if="relatedCases.length" class="related-group">
+              <h3>相关案例</h3>
+              <div class="related-list">
+                <RouterLink
+                  v-for="item in relatedCases"
+                  :key="item.id"
+                  class="related-item"
+                  :to="{ path: '/cases', query: { type: item.type } }"
+                >
+                  <span class="related-item__head">
+                    <span class="related-item__tag">{{ typeLabel(item.type) }}</span>
+                    <AppIcon name="arrow" class="related-item__arrow" />
+                  </span>
+                  <span class="related-item__title">{{ item.title }}</span>
+                  <span class="related-item__desc">{{ item.summary }}</span>
+                </RouterLink>
+              </div>
+            </div>
+
+            <div v-if="relatedArticles.length" class="related-group">
+              <h3>相关知识</h3>
+              <div class="related-list">
+                <RouterLink
+                  v-for="item in relatedArticles"
+                  :key="item.id"
+                  class="related-item"
+                  :to="{ path: '/knowledge', query: { category: item.category } }"
+                >
+                  <span class="related-item__head">
+                    <span class="related-item__tag">
+                      {{ knowledgeCategoryLabel(item.category) }}
+                    </span>
+                    <span class="related-item__minutes">{{ item.readingMinutes }} 分钟阅读</span>
+                  </span>
+                  <span class="related-item__title">{{ item.title }}</span>
+                  <span class="related-item__desc">{{ item.summary }}</span>
+                </RouterLink>
+              </div>
+            </div>
+          </template>
+
+          <div v-else class="related-generic">
+            <p>暂未识别到可对应的具体骗局类型，建议先浏览以下内容了解常见套路。</p>
+            <div class="related-generic__links">
+              <RouterLink to="/cases" class="related-generic__link">
+                浏览全部诈骗案例
+                <AppIcon name="arrow" class="related-item__arrow" />
+              </RouterLink>
+              <RouterLink to="/knowledge" class="related-generic__link">
+                浏览网络安全知识
+                <AppIcon name="arrow" class="related-item__arrow" />
+              </RouterLink>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="report-actions">
+        <button type="button" class="report-actions__primary" @click="restart">重新检测</button>
+        <RouterLink to="/" class="report-actions__secondary">返回首页</RouterLink>
+      </div>
     </template>
 
-    <section v-else class="report-empty" aria-labelledby="report-empty-title">
+    <section v-else class="report-empty-state" aria-labelledby="report-empty-title">
       <h1 id="report-empty-title">风险分析报告</h1>
       <p>还没有可展示的检测结果。请先在检测页提交一段可疑信息。</p>
       <RouterLink to="/detect" class="report-empty__link">去检测</RouterLink>
@@ -73,7 +417,15 @@ const result = computed(() => store.result)
 <style scoped>
 .report-page {
   padding-block: var(--space-4) var(--space-12);
-  max-width: 880px;
+  max-width: 1080px;
+}
+
+.report-head h1,
+.report-empty-state h1 {
+  margin-top: var(--space-3);
+  font-size: 26px;
+  line-height: 36px;
+  color: var(--color-navy);
 }
 
 .eyebrow {
@@ -95,14 +447,6 @@ const result = computed(() => store.result)
   background-color: var(--color-primary);
 }
 
-.report-head h1,
-.report-empty h1 {
-  margin-top: var(--space-3);
-  font-size: 26px;
-  line-height: 36px;
-  color: var(--color-navy);
-}
-
 .report-meta {
   margin-top: var(--space-2);
   font-size: 13px;
@@ -114,14 +458,160 @@ const result = computed(() => store.result)
   margin-top: var(--space-5);
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md);
-  background-color: var(--risk-medium-bg);
   font-size: 13px;
   line-height: 21px;
+}
+
+.report-banner--mock {
+  background-color: var(--risk-medium-bg);
   color: var(--risk-medium-text);
 }
 
-.report-card {
+.report-banner--degraded {
+  margin-top: var(--space-3);
+  background-color: var(--color-primary-soft);
+  color: var(--color-primary-strong);
+}
+
+.report-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
   margin-top: var(--space-5);
+}
+
+/* 移动端顺序：等级 → 建议 → 可疑语句 → 原因 → 综合分析 → 关联推荐 */
+.overview-card {
+  order: 1;
+}
+
+.suggestions {
+  order: 2;
+}
+
+.evidences {
+  order: 3;
+}
+
+.reasons {
+  order: 4;
+}
+
+.analysis {
+  order: 5;
+}
+
+.related {
+  order: 6;
+}
+
+.overview-card {
+  min-width: 0;
+  padding: var(--space-5);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--risk-unknown);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.overview-card[data-level='high'] {
+  border-left-color: var(--risk-high);
+}
+
+.overview-card[data-level='medium'] {
+  border-left-color: var(--risk-medium);
+}
+
+.overview-card[data-level='low'] {
+  border-left-color: var(--risk-low);
+}
+
+.overview-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.level-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-pill);
+  background-color: var(--risk-unknown-bg);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--risk-unknown-text);
+}
+
+.level-badge[data-level='high'] {
+  background-color: var(--risk-high-bg);
+  color: var(--risk-high-text);
+}
+
+.level-badge[data-level='medium'] {
+  background-color: var(--risk-medium-bg);
+  color: var(--risk-medium-text);
+}
+
+.level-badge[data-level='low'] {
+  background-color: var(--risk-low-bg);
+  color: var(--risk-low-text);
+}
+
+.level-badge__icon {
+  width: 16px;
+  height: 16px;
+}
+
+.overview-card__engine {
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+  color: var(--color-text-secondary);
+}
+
+.overview-card__title {
+  margin-top: var(--space-4);
+  font-size: 20px;
+  line-height: 30px;
+  color: var(--color-navy);
+}
+
+.overview-card__desc {
+  margin-top: var(--space-2);
+  font-size: 14px;
+  line-height: 24px;
+  color: var(--color-text-body-secondary);
+}
+
+.overview-card__primary {
+  margin-top: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-muted);
+}
+
+.overview-card__primary-label {
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  line-height: var(--line-height-caption);
+  color: var(--color-primary-strong);
+}
+
+.overview-card__primary p {
+  margin-top: var(--space-1);
+  font-size: 14px;
+  line-height: 24px;
+  color: var(--color-text);
+}
+
+.report-section {
+  min-width: 0;
   padding: var(--space-5);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
@@ -129,92 +619,349 @@ const result = computed(() => store.result)
   box-shadow: var(--shadow-card);
 }
 
-.report-level {
-  display: inline-flex;
-  align-items: center;
-  height: 32px;
-  padding-inline: var(--space-3);
+.report-section__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+
+.report-section__head h2 {
+  font-size: 18px;
+  line-height: 28px;
+  color: var(--color-navy);
+}
+
+.report-section__count {
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+  color: var(--color-text-secondary);
+}
+
+.report-empty {
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-muted);
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--color-text-body-secondary);
+}
+
+.evidence-list,
+.reason-list,
+.suggestion-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  padding: 0;
+  list-style: none;
+}
+
+.evidence-item {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.evidence-item__text {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface-muted);
+  font-size: 14px;
+  line-height: 24px;
+  color: var(--color-navy);
+  overflow-wrap: anywhere;
+}
+
+.evidence-item__reason {
+  margin-top: var(--space-2);
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--color-text-body-secondary);
+}
+
+.evidence-item__tag,
+.reason-item__tag {
+  display: inline-block;
+  margin-top: var(--space-2);
+  padding: 1px var(--space-2);
   border-radius: var(--radius-pill);
+  background-color: var(--color-primary-soft);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--color-primary-strong);
+}
+
+.reason-item {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-muted);
+}
+
+.reason-item h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
   font-size: 14px;
   font-weight: 600;
   line-height: 22px;
+  color: var(--color-navy);
 }
 
-.report-level[data-level='high'] {
-  background-color: var(--risk-high-bg);
-  color: var(--risk-high-text);
+.reason-item h3 .reason-item__tag {
+  margin-top: 0;
 }
 
-.report-level[data-level='medium'] {
-  background-color: var(--risk-medium-bg);
-  color: var(--risk-medium-text);
+.reason-item p {
+  margin-top: var(--space-1);
+  font-size: 13px;
+  line-height: 22px;
+  color: var(--color-text-body-secondary);
 }
 
-.report-level[data-level='low'] {
-  background-color: var(--risk-low-bg);
-  color: var(--risk-low-text);
-}
-
-.report-level[data-level='unknown'] {
-  background-color: var(--risk-unknown-bg);
-  color: var(--risk-unknown-text);
-}
-
-.report-summary {
+.analysis-text {
   margin-top: var(--space-3);
   font-size: 15px;
   line-height: 26px;
   color: var(--color-text);
 }
 
-.report-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-6);
-  margin-top: var(--space-5);
+.disclaimer {
+  margin-top: var(--space-4);
   padding-top: var(--space-4);
   border-top: 1px solid var(--color-border);
 }
 
-.report-stats dt {
+.disclaimer p {
   font-size: var(--font-size-caption);
-  line-height: var(--line-height-caption);
+  line-height: 20px;
   color: var(--color-text-secondary);
 }
 
-.report-stats dd {
-  margin-top: var(--space-1);
-  font-size: 16px;
+.disclaimer p + p {
+  margin-top: var(--space-2);
+}
+
+.suggestion-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-muted);
+}
+
+.suggestion-item.is-primary {
+  background-color: var(--color-primary-soft);
+}
+
+.suggestion-item__no {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background-color: var(--color-surface);
+  font-size: 12px;
   font-weight: 600;
-  color: var(--color-navy);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-primary-strong);
 }
 
-.report-note {
+.suggestion-item p {
+  flex: 1;
+  font-size: 14px;
+  line-height: 24px;
+  color: var(--color-text);
+}
+
+.suggestion-item__flag {
+  flex: none;
+  align-self: center;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--color-primary-strong);
+}
+
+.related-group {
   margin-top: var(--space-4);
-  font-size: 13px;
-  line-height: 21px;
-  color: var(--color-text-secondary);
 }
 
-.report-back {
-  display: inline-flex;
-  align-items: center;
-  height: 40px;
-  margin-top: var(--space-5);
-  padding-inline: var(--space-5);
-  border: 1px solid var(--color-border-strong);
+.related-group h3 {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--color-text);
+}
+
+.related-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.related-item {
+  display: block;
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background-color: var(--color-surface);
+  transition:
+    border-color var(--transition-base),
+    background-color var(--transition-base);
+}
+
+.related-item:hover {
+  border-color: var(--color-border-strong);
+  background-color: var(--color-primary-hover-soft);
+}
+
+.related-item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.related-item__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.related-item__tag {
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-primary-soft);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--color-primary-strong);
+}
+
+.related-item__minutes {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--color-text-secondary);
+}
+
+.related-item__arrow {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--color-text-secondary);
+}
+
+.related-item__title {
+  display: block;
+  margin-top: var(--space-2);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--color-text);
+}
+
+.related-item__desc {
+  display: -webkit-box;
+  margin-top: 2px;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--color-text-body-secondary);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.related-generic p {
+  margin-top: var(--space-3);
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--color-text-body-secondary);
+}
+
+.related-generic__links {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.related-generic__link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-primary-strong);
+}
+
+.related-generic__link:hover {
+  border-color: var(--color-border-strong);
+  background-color: var(--color-primary-hover-soft);
+}
+
+.report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-6);
+}
+
+.report-actions__primary,
+.report-actions__secondary {
+  display: inline-flex;
+  flex: 1 1 180px;
+  align-items: center;
+  justify-content: center;
+  height: 48px;
+  border-radius: var(--radius-md);
   font-size: 15px;
   font-weight: 600;
+}
+
+.report-actions__primary {
+  border: none;
+  background-color: var(--color-primary-strong);
+  color: var(--color-text-inverse);
+  cursor: pointer;
+  transition: background-color var(--transition-base);
+}
+
+.report-actions__primary:hover {
+  background-color: var(--color-primary-hover);
+}
+
+.report-actions__primary:focus-visible,
+.report-actions__secondary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.report-actions__secondary {
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-surface);
   color: var(--color-navy);
 }
 
-.report-back:hover {
+.report-actions__secondary:hover {
   background-color: var(--color-bg);
 }
 
-.report-empty {
+.report-empty-state {
   padding: var(--space-8);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
@@ -222,7 +969,7 @@ const result = computed(() => store.result)
   text-align: center;
 }
 
-.report-empty p {
+.report-empty-state p {
   margin-top: var(--space-3);
   font-size: 15px;
   line-height: 26px;
@@ -250,9 +997,64 @@ const result = computed(() => store.result)
 
 @media (min-width: 768px) {
   .report-head h1,
-  .report-empty h1 {
+  .report-empty-state h1 {
     font-size: var(--font-size-h1);
     line-height: var(--line-height-h1);
+  }
+
+  .overview-card,
+  .report-section {
+    padding: var(--space-6);
+  }
+
+  .overview-card__title {
+    font-size: var(--font-size-h2);
+    line-height: var(--line-height-h2);
+  }
+
+  .report-actions__primary,
+  .report-actions__secondary {
+    flex: 0 0 auto;
+    min-width: 160px;
+    padding-inline: var(--space-6);
+  }
+}
+
+@media (min-width: 1024px) {
+  .report-body {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    grid-template-areas:
+      'overview overview'
+      'evidences suggestions'
+      'reasons suggestions'
+      'analysis related';
+    align-items: start;
+  }
+
+  .overview-card {
+    grid-area: overview;
+  }
+
+  .evidences {
+    grid-area: evidences;
+  }
+
+  .reasons {
+    grid-area: reasons;
+  }
+
+  .analysis {
+    grid-area: analysis;
+  }
+
+  .suggestions {
+    position: sticky;
+    top: calc(var(--header-height) + var(--space-4));
+    grid-area: suggestions;
+  }
+
+  .related {
+    grid-area: related;
   }
 }
 </style>
