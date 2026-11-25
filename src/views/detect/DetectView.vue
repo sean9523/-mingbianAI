@@ -109,10 +109,14 @@ function confirmSubmit() {
   nextTick(() => detectButtonRef.value?.focus())
 }
 
-/** 真实分析流程：输入校验与隐私确认通过后交由 Store 发起请求 */
+/** 真实分析流程：输入校验与隐私确认通过后交由 Store 发起请求，成功后直接进入报告页 */
 async function runAnalysis() {
   if (!canSubmit.value || store.isAnalyzing) return
-  await store.analyze(text.value)
+  const succeeded = await store.analyze(text.value)
+  // 仅当本次结果有效写入且用户仍停留在检测页时才跳转，避免旧请求或已离开页面时误跳
+  if (!succeeded || !store.hasResult) return
+  if (router.currentRoute.value.path !== '/detect') return
+  await router.push('/report')
 }
 
 function resetDevState() {
