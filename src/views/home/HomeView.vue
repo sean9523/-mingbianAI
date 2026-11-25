@@ -2,6 +2,7 @@
 import RiskPreviewCard from '@/components/business/RiskPreviewCard.vue'
 import AppIcon from '@/components/icons/AppIcon.vue'
 import type { IconName } from '@/components/icons/icon-names'
+import type { ScamType } from '@/types/detection'
 
 const trustItems = ['AI 智能分析', '原文不保存', '不记录日志']
 
@@ -49,15 +50,17 @@ interface FraudType {
   name: string
   desc: string
   icon: IconName
+  /** 与 src/data/scam-types.ts 的 ScamType 保持一致 */
+  type: ScamType
 }
 
 const fraudTypes: FraudType[] = [
-  { name: '刷单返利', desc: '以小额返利建立信任，再诱导大额垫付。', icon: 'repeat' },
-  { name: '虚假兼职', desc: '以高薪轻松岗位为饵，收取押金或培训费。', icon: 'briefcase' },
-  { name: '冒充客服退款', desc: '谎称订单异常，诱导共享屏幕或转账。', icon: 'headset' },
-  { name: '网络购物诈骗', desc: '低价诱导脱离平台交易，收款后失联。', icon: 'bag' },
-  { name: '虚假中奖', desc: '以中奖需先缴税费或保证金为由骗取钱财。', icon: 'gift' },
-  { name: '冒充熟人借钱', desc: '盗用头像昵称，编造急事要求转账。', icon: 'users' },
+  { name: '刷单返利', desc: '以小额返利建立信任，再诱导大额垫付。', icon: 'repeat', type: 'brush-order' },
+  { name: '虚假兼职', desc: '以高薪轻松岗位为饵，收取押金或培训费。', icon: 'briefcase', type: 'fake-job' },
+  { name: '冒充客服退款', desc: '谎称订单异常，诱导共享屏幕或转账。', icon: 'headset', type: 'fake-service' },
+  { name: '网络购物诈骗', desc: '低价诱导脱离平台交易，收款后失联。', icon: 'bag', type: 'fake-shopping' },
+  { name: '虚假中奖', desc: '以中奖需先缴税费或保证金为由骗取钱财。', icon: 'gift', type: 'fake-lottery' },
+  { name: '冒充熟人借钱', desc: '盗用头像昵称，编造急事要求转账。', icon: 'users', type: 'impersonation' },
 ]
 
 interface Step {
@@ -208,7 +211,12 @@ const knowledgeItems: KnowledgeItem[] = [
       </div>
 
       <div class="fraud-grid">
-        <RouterLink v-for="item in fraudTypes" :key="item.name" to="/cases" class="fraud-card">
+        <RouterLink
+          v-for="item in fraudTypes"
+          :key="item.name"
+          :to="{ path: '/cases', query: { type: item.type } }"
+          class="fraud-card"
+        >
           <span class="fraud-card__top">
             <span class="fraud-card__icon">
               <AppIcon :name="item.icon" />

@@ -14,6 +14,8 @@ declare module 'vue' {
     AppFooter: typeof import('./components/layout/AppFooter.vue')['default']
     AppHeader: typeof import('./components/layout/AppHeader.vue')['default']
     AppIcon: typeof import('./components/icons/AppIcon.vue')['default']
+    CaseCard: typeof import('./components/business/CaseCard.vue')['default']
+    CaseDrawer: typeof import('./components/business/CaseDrawer.vue')['default']
     RiskPreviewCard: typeof import('./components/business/RiskPreviewCard.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
