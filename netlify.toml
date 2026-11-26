@@ -8,8 +8,8 @@
   port = 8888
   frameworkPort = 5173
 
-# SPA 深链接回退：未命中的前端路由统一返回 index.html。
-# force = false 保证 /.netlify/functions/* 与静态资源优先匹配，不会被回退规则覆盖。
+# /api/analyze 是 analyze.ts 通过 config.path 注册的自定义 Function 路径。
+# /* → /index.html 仅用于 SPA 深链接回退；force = false 保持现有资源与 Function 路由优先匹配。
 [[redirects]]
   from = "/*"
   to = "/index.html"

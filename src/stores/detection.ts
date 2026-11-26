@@ -7,8 +7,8 @@ import type {
   DetectionStatus,
 } from '@/types/detection'
 
-const ANALYZE_ENDPOINT = '/.netlify/functions/analyze'
-const CLIENT_TIMEOUT_MS = 20000
+const ANALYZE_ENDPOINT = '/api/analyze'
+const CLIENT_TIMEOUT_MS = 25000
 const MAX_TEXT_LENGTH = 2000
 
 /** 错误提示统一使用固定中文文案，不透传服务端或上游原始响应 */
@@ -130,6 +130,8 @@ export const useDetectionStore = defineStore('detection', () => {
 
   function statusToErrorCode(statusCode: number): AnalyzeErrorCode {
     if (statusCode === 400) return 'INVALID_INPUT'
+    // 413：请求体超过服务端字节上限，按输入问题提示，避免显示成服务不可用
+    if (statusCode === 413) return 'INVALID_INPUT'
     if (statusCode === 429) return 'RATE_LIMITED'
     return 'AI_UNAVAILABLE'
   }

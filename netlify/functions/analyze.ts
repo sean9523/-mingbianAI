@@ -18,13 +18,15 @@ import type {
 
 const MIN_LENGTH = 10
 const MAX_LENGTH = 2000
+/** 请求体字节上限：正常文本 2000 字符远小于该值，此处用于拦截异常超大请求 */
+const MAX_BODY_BYTES = 32 * 1024
 
 const DEFAULT_BASE_URL =
   'https://ws-322h030me73mxcjr.cn-beijing.maas.aliyuncs.com/compatible-mode/v1'
 const DEFAULT_MODEL = 'qwen3.8-flash'
 const DEFAULT_TIMEOUT_MS = 15000
 const MIN_TIMEOUT_MS = 1000
-const MAX_TIMEOUT_MS = 60000
+const MAX_TIMEOUT_MS = 18000
 
 const MAX_AI_TOKENS = 1200
 /** 单条字符串上限，避免异常长输出挤占响应 */
@@ -66,17 +68,6 @@ const PUBLIC_FAILURE_CODES: Record<InternalFailure, AiFailureCode> = {
 
 const DEV_FALLBACK_HEADER = 'X-Analyze-Fallback'
 
-interface HandlerEvent {
-  httpMethod?: string
-  body?: string | null
-}
-
-interface HandlerResponse {
-  statusCode: number
-  headers: Record<string, string>
-  body: string
-}
-
 interface AiConfig {
   apiKey: string
   baseUrl: string
@@ -101,19 +92,18 @@ function jsonResponse(
   statusCode: number,
   body: unknown,
   extraHeaders: Record<string, string> = {},
-): HandlerResponse {
-  return {
-    statusCode,
+): Response {
+  return new Response(JSON.stringify(body), {
+    status: statusCode,
     headers: { 'Content-Type': 'application/json; charset=utf-8', ...extraHeaders },
-    body: JSON.stringify(body),
-  }
+  })
 }
 
 function errorResponse(
   code: ErrorCode,
   message: string,
   statusCode = 400,
-): HandlerResponse {
+): Response {
   return jsonResponse(statusCode, { error: { code, message } })
 }
 
@@ -642,14 +632,92 @@ function analyzeLocally(
 /* 入口                                                                         */
 /* -------------------------------------------------------------------------- */
 
-export async function handler(event: HandlerEvent): Promise<HandlerResponse> {
-  if (event.httpMethod !== 'POST') {
+/* -------------------------------------------------------------------------- */
+/* 请求体读取                                                                   */
+/* -------------------------------------------------------------------------- */
+
+type BodyReadResult =
+  | { status: 'ok'; text: string }
+  | { status: 'too_large' }
+  | { status: 'error' }
+
+/**
+ * 按实际字节数限制请求体：超过 MAX_BODY_BYTES 时立即停止并取消读取，
+ * 不会先读完整个请求体再判断。Content-Length 仅用于提前拒绝，不作为唯一依据。
+ */
+async function readLimitedBody(request: Request): Promise<BodyReadResult> {
+  const declared = request.headers.get('content-length')
+  if (declared !== null) {
+    const declaredSize = Number(declared)
+    if (Number.isFinite(declaredSize) && declaredSize > MAX_BODY_BYTES) {
+      return { status: 'too_large' }
+    }
+  }
+
+  if (!request.body) return { status: 'ok', text: '' }
+
+  const reader = request.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      total += value.byteLength
+      if (total > MAX_BODY_BYTES) {
+        await reader.cancel().catch(() => undefined)
+        return { status: 'too_large' }
+      }
+      chunks.push(value)
+    }
+  } catch {
+    return { status: 'error' }
+  } finally {
+    reader.releaseLock()
+  }
+
+  const merged = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+
+  return { status: 'ok', text: new TextDecoder().decode(merged) }
+}
+
+/**
+ * Netlify 原生代码级限流：由平台在函数执行前按 IP + 域名聚合计数，
+ * 超出阈值直接返回 429，不会进入函数内部。
+ * path 使用自定义地址 /api/analyze，前端请求地址与之保持一致。
+ */
+export const config = {
+  path: '/api/analyze',
+  rateLimit: {
+    windowLimit: 30,
+    windowSize: 60,
+    aggregateBy: ['ip', 'domain'],
+  },
+}
+
+export default async function analyzeHandler(request: Request): Promise<Response> {
+  if (request.method !== 'POST') {
     return errorResponse('INVALID_INPUT', '仅支持 POST 请求。', 405)
+  }
+
+  const body = await readLimitedBody(request)
+  if (body.status === 'too_large') {
+    return errorResponse('INVALID_INPUT', '请求体过大，请精简后重试。', 413)
+  }
+  if (body.status === 'error') {
+    return errorResponse('INVALID_INPUT', '请求体必须为合法 JSON。')
   }
 
   let payload: unknown
   try {
-    payload = event.body ? JSON.parse(event.body) : null
+    payload = body.text ? JSON.parse(body.text) : null
   } catch {
     return errorResponse('INVALID_INPUT', '请求体必须为合法 JSON。')
   }
