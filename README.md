@@ -1,5 +1,83 @@
-# Vue 3 + TypeScript + Vite
+# 明辨 AI
 
-This template should help get you started developing with Vue 3 and TypeScript in Vite. The template uses Vue 3 `<script setup>` SFCs, check out the [script setup docs](https://v3.vuejs.org/api/sfc-script-setup.html#sfc-script-setup) to learn more.
+面向大学生与普通用户的 **AI 防诈骗与信息安全辅助分析工具**。用户粘贴可疑聊天记录、短信或网页文本，系统返回风险等级、可疑语句、风险原因与防范建议，并在可能涉及手机号、网址时进行本地核验。
 
-Learn more about the recommended Project Setup and IDE Support in the [Vue Docs TypeScript Guide](https://vuejs.org/guide/typescript/overview.html#project-setup).
+> 本项目为课程实践作品，结果仅供参考，不构成对任何账号、网址或号码的官方核实。
+
+## 主要功能
+
+- **AI 可疑文本分析**：输出风险等级（高 / 中 / 低 / 无法判断）、可疑语句、风险原因与防范建议。
+- **Agent 两轮工具调用**：第一轮 AI 分析后，由白名单本地工具核验手机号与网址，核验结果回喂第二轮 AI，生成综合报告。
+- **本地手机号核验**：仅做大陆 11 位手机号格式与数字边界检查，避免把身份证号、订单号误识别为手机号。
+- **本地网址核验**：仅做标准 URL 解析、协议与 hostname 检查，不访问目标地址、不跟随跳转。
+- **多轮追问**：在报告页补充线索或继续追问，AI 结合已完成的对话历史重新分析。
+- **规则降级**：AI 未配置、超时或输出校验失败时，回退到本地关键词规则分析，并明确标记为本地规则结果。
+- **诈骗案例库**：内置 18 条常见诈骗案例，支持分类筛选与详情查看。
+- **安全知识库**：内置 11 篇分类安全知识文章，支持分类筛选与正文阅读。
+
+## Agent 工作流程
+
+```
+用户提交文本
+  → 第一轮 AI 分析（结合已完成的对话历史）
+  → AI 输出核验意图（白名单校验，最多 2 条）
+  → 后端执行本地核验工具（手机号 / 网址）
+  → 核验结果以「不可信数据」标记回喂第二轮 AI
+  → 返回综合报告
+```
+
+- 若**没有**有效核验意图：只调用一次 AI，按原路径返回。
+- 若有核验结果且第二轮 AI **成功**：返回 `summaryStatus: completed` 的综合报告。
+- 若有核验结果但第二轮 AI **失败 / 超时 / 校验失败**：保留第一轮结论与核验结果，返回 `summaryStatus: partial`，前端提示「本地核验已完成，但 AI 未能完成综合整理」。
+- 全程最多两轮模型调用，不引入循环 Agent。
+
+## 技术栈
+
+- 前端：Vue 3 + TypeScript + Vite + Pinia + Vue Router
+- 后端：Netlify Functions
+- 模型：阿里云百炼 OpenAI 兼容 API
+
+不使用数据库、不做账号登录、不引入复杂 Agent 框架。
+
+## 核验能力与限制
+
+- 手机号核验目前以**格式检查与数字边界**为主，不按号段、运营商判定诈骗。
+- 网址核验只进行**本地解析与规则检查**，不访问 DNS、不请求目标 URL、不跟随短链跳转。
+- 当前**未接入实时互联网诈骗数据库**，本地风险特征库为空时不会虚构命中结果。
+- 核验状态 `not_matched` 仅表示「本地特征库未命中」，**不等于安全**；`unavailable` 表示「当前条件下无法可靠核验」。
+- 本项目**不能保证识别所有诈骗**，也不能证明任何号码或网址的真实身份，请通过官方渠道核实。
+
+## 隐私说明
+
+- 应用**不在浏览器持久化保存**用户提交的原文（多轮对话历史仅存于内存，刷新即清空）。
+- 调用 AI 服务时，用户提交的文本会发送到配置的第三方 AI 服务进行分析，请勿在输入中包含身份证号、银行卡号、密码等敏感信息。
+- AI 的 API Key 仅通过**服务端环境变量**配置，不会进入前端源码或构建产物。
+
+## 本地运行
+
+```bash
+npm.cmd install
+npm.cmd run dev
+```
+
+生产构建：
+
+```bash
+npm.cmd run build
+```
+
+## Netlify 部署
+
+- 构建命令：`npm run build`
+- 发布目录：`dist`
+- Functions 目录：`netlify/functions`
+- 需要在 Netlify 站点配置以下**服务端环境变量**：
+
+  | 变量 | 说明 |
+  | --- | --- |
+  | `AI_API_KEY` | 百炼 API Key（必填） |
+  | `AI_API_BASE_URL` | OpenAI 兼容接口地址（可选，有默认值） |
+  | `AI_MODEL` | 模型名（可选，有默认值） |
+  | `AI_TIMEOUT_MS` | 单次模型调用超时（可选） |
+
+> **不要**把 API Key 写入前端源码或提交到 Git；项目已通过 `.gitignore` 忽略 `.env` 等环境文件。

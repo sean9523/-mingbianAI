@@ -2,10 +2,19 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import type {
   AnalyzeErrorCode,
+  ChatTurn,
   DetectionError,
   DetectionResult,
   DetectionStatus,
+  VerifyResult,
 } from '@/types/detection'
+
+const MAX_VERIFY_VALUE_LENGTH = 200
+const MAX_VERIFY_DETAIL_LENGTH = 500
+/** 多轮对话历史保留条数上限（与后端 6 条上限对齐） */
+const MAX_HISTORY_TURNS = 6
+/** assistant 摘要长度上限，避免历史消息过长 */
+const MAX_ASSISTANT_SUMMARY_LENGTH = 300
 
 const ANALYZE_ENDPOINT = '/api/analyze'
 const CLIENT_TIMEOUT_MS = 25000
@@ -38,9 +47,13 @@ export const useDetectionStore = defineStore('detection', () => {
   const error = ref<DetectionError | null>(null)
   /** 开发环境占位数据标记，用于报告页明确提示非真实结果 */
   const isMockResult = ref(false)
+  /** 多轮对话历史：仅 Pinia 内存，刷新即清空；成功轮次后追加 user/assistant 各一条 */
+  const history = ref<ChatTurn[]>([])
 
   const isAnalyzing = computed(() => status.value === 'analyzing')
-  const hasResult = computed(() => status.value === 'success' && result.value !== null)
+  // 只要存在可展示的报告即为 true：追问失败（status=error）时仍保留上一轮 result，
+  // 不能因 status 变化把已有报告隐藏掉。
+  const hasResult = computed(() => result.value !== null)
 
   /** 请求序号：reset 或新请求后，旧响应不得覆盖当前状态 */
   let requestSeq = 0
@@ -63,7 +76,8 @@ export const useDetectionStore = defineStore('detection', () => {
   }
 
   function failAnalysis(next: DetectionError) {
-    result.value = null
+    // 已有旧报告时保留 result（追问失败不冲掉上一轮报告）；
+    // 无旧报告（首次检测失败）时保持 null，避免显示虚假结果。
     error.value = next
     isMockResult.value = false
     status.value = 'error'
@@ -84,6 +98,7 @@ export const useDetectionStore = defineStore('detection', () => {
     result.value = null
     error.value = null
     isMockResult.value = false
+    history.value = []
   }
 
   function failWith(code: AnalyzeErrorCode) {
@@ -128,6 +143,45 @@ export const useDetectionStore = defineStore('detection', () => {
     )
   }
 
+  /**
+   * 运行时校验并清洗 verifyResults。
+   * - 非数组 / 空数组 / 字段畸形：返回 undefined，不影响主体结果。
+   * - 非法条目直接丢弃，最多保留两条有效结果。
+   * - 不改变其它字段的校验逻辑。
+   */
+  function sanitizeVerifyResults(value: unknown): VerifyResult[] | undefined {
+    if (!Array.isArray(value)) return undefined
+    const valid: VerifyResult[] = []
+    for (const item of value) {
+      if (valid.length >= 2) break
+      if (typeof item !== 'object' || item === null) continue
+      const entry = item as Record<string, unknown>
+      if (entry.kind !== 'phone' && entry.kind !== 'url') continue
+      if (typeof entry.value !== 'string' || entry.value.trim().length === 0) continue
+      if (entry.value.length > MAX_VERIFY_VALUE_LENGTH) continue
+      if (entry.status !== 'matched' && entry.status !== 'not_matched' && entry.status !== 'unavailable') continue
+      if (typeof entry.detail !== 'string' || entry.detail.length === 0) continue
+      if (entry.detail.length > MAX_VERIFY_DETAIL_LENGTH) continue
+      if (entry.source !== 'local-rules') continue
+      let checkedAt: string | undefined
+      if (entry.checkedAt !== undefined) {
+        if (typeof entry.checkedAt !== 'string') continue
+        const time = Date.parse(entry.checkedAt)
+        if (Number.isNaN(time)) continue
+        checkedAt = entry.checkedAt
+      }
+      valid.push({
+        kind: entry.kind,
+        value: entry.value,
+        status: entry.status,
+        detail: entry.detail,
+        source: 'local-rules',
+        checkedAt,
+      })
+    }
+    return valid.length > 0 ? valid : undefined
+  }
+
   function statusToErrorCode(statusCode: number): AnalyzeErrorCode {
     if (statusCode === 400) return 'INVALID_INPUT'
     // 413：请求体超过服务端字节上限，按输入问题提示，避免显示成服务不可用
@@ -144,6 +198,30 @@ export const useDetectionStore = defineStore('detection', () => {
     return typeof code === 'string' && ERROR_CODES.includes(code as AnalyzeErrorCode)
       ? (code as AnalyzeErrorCode)
       : null
+  }
+
+  /**
+   * 追加本轮对话历史：仅在 analyze() 成功且当前请求有效时调用。
+   * - user 消息为当前原始文本（后端会再次裁剪长度）。
+   * - assistant 消息为受控摘要：仅风险等级 + summary，不含 verifyResults/核验细节/内部字段。
+   * - 降级结果明确标注为本地规则，避免被误当作 AI 结论。
+   */
+  function appendHistoryTurns(userText: string, next: DetectionResult) {
+    const levelLabel: Record<DetectionResult['riskLevel'], string> = {
+      high: '高风险',
+      medium: '中风险',
+      low: '低风险',
+      unknown: '无法判断',
+    }
+    const prefix = next.degraded
+      ? '上一轮本地规则分析结论，非 AI 分析'
+      : '上一轮 AI 分析结论'
+    const digest = `${prefix}：风险等级${levelLabel[next.riskLevel]}。${next.summary}`
+    history.value = [
+      ...history.value,
+      { role: 'user' as const, content: userText },
+      { role: 'assistant' as const, content: digest.slice(0, MAX_ASSISTANT_SUMMARY_LENGTH) },
+    ].slice(-MAX_HISTORY_TURNS)
   }
 
   /**
@@ -171,7 +249,7 @@ export const useDetectionStore = defineStore('detection', () => {
       const response = await fetch(ANALYZE_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, history: history.value.slice(-MAX_HISTORY_TURNS) }),
         signal: current.signal,
       })
 
@@ -192,7 +270,13 @@ export const useDetectionStore = defineStore('detection', () => {
         return false
       }
 
-      setResult(body)
+      const next: DetectionResult = {
+        ...body,
+        verifyResults: sanitizeVerifyResults(body.verifyResults),
+      }
+      setResult(next)
+      // 仅成功且当前请求有效时，追加本轮 user + 受控 assistant 摘要；失败/取消/过期均不追加
+      appendHistoryTurns(text, next)
       return true
     } catch (caught) {
       if (seq !== activeSeq) return false
@@ -211,6 +295,7 @@ export const useDetectionStore = defineStore('detection', () => {
     result,
     error,
     isMockResult,
+    history,
     isAnalyzing,
     hasResult,
     startAnalysis,

@@ -150,7 +150,7 @@ function createMockResult(): DetectionResult {
 }
 
 function simulateSuccess() {
-  if (!canSubmit.value || store.isAnalyzing) return
+  if (store.isAnalyzing) return
   store.setResult(createMockResult(), { mock: true })
   router.push('/report')
 }

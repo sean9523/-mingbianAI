@@ -20,6 +20,7 @@
     "@types/node": "^24.19.2",
     "@vitejs/plugin-vue": "^6.0.10",
     "@vue/tsconfig": "^0.9.1",
+    "docx": "^9.16.2",
     "netlify-cli": "^27.20.1",
     "typescript": "~6.0.3",
     "unplugin-auto-import": "^21.1.0",

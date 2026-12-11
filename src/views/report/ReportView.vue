@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '@/components/icons/AppIcon.vue'
 import type { IconName } from '@/components/icons/icon-names'
@@ -7,7 +7,7 @@ import { useDetectionStore } from '@/stores/detection'
 import { caseList } from '@/data/cases'
 import { knowledgeList } from '@/data/knowledge'
 import { SCAM_TYPE_LIST } from '@/data/scam-types'
-import type { RiskLevel, ScamType } from '@/types/detection'
+import type { RiskLevel, ScamType, VerifyResult } from '@/types/detection'
 import type { ScamCase } from '@/types/case'
 import type { KnowledgeArticle, KnowledgeCategory } from '@/types/knowledge'
 
@@ -188,6 +188,96 @@ const hasRelated = computed(
   () => relatedCases.value.length > 0 || relatedArticles.value.length > 0,
 )
 
+/** 核验状态文案：matched 不宣称已确认诈骗；not_matched 不表达安全 */
+const VERIFY_STATUS_META: Record<VerifyResult['status'], { label: string; note: string }> = {
+  matched: { label: '命中本地风险特征', note: '本地特征提示，非官方核实。' },
+  not_matched: { label: '本地特征库未命中', note: '本地特征提示，非官方核实。' },
+  unavailable: { label: '暂无法完成本地核验', note: '本地特征提示，非官方核实。' },
+}
+
+/**
+ * 本地核验结果：仅在存在有效条目、且非降级时展示。
+ * - verifyResults 缺失 / 为空 / degraded=true 时隐藏整个区域。
+ */
+const verifyItems = computed<VerifyResult[]>(() => {
+  const current = result.value
+  if (!current || current.degraded) return []
+  const items = current.verifyResults
+  if (!Array.isArray(items)) return []
+  return items.slice(0, 2)
+})
+
+const hasVerify = computed(() => verifyItems.value.length > 0)
+
+/** 手机号掩码：13812345678 → 138****5678；非 11 位则只展示首尾各 2 位 */
+function maskPhone(value: string): string {
+  const trimmed = value.trim()
+  if (/^\d{11}$/.test(trimmed)) return `${trimmed.slice(0, 3)}****${trimmed.slice(7)}`
+  if (trimmed.length <= 4) return '****'
+  return `${trimmed.slice(0, 2)}****${trimmed.slice(-2)}`
+}
+
+/** URL 展示：仅保留 hostname；解析失败时用脱敏占位，不回退完整原始值 */
+function maskUrl(value: string): string {
+  try {
+    const parsed = new URL(value.trim())
+    const host = parsed.hostname.toLowerCase()
+    return host.length > 60 ? `${host.slice(0, 60)}…` : host
+  } catch {
+    return '链接暂无法识别'
+  }
+}
+
+/** 展示用对象：按类型返回掩码后的展示文案 */
+function verifyValueText(item: VerifyResult): string {
+  return item.kind === 'phone' ? maskPhone(item.value) : maskUrl(item.value)
+}
+
+function verifyKindLabel(kind: VerifyResult['kind']): string {
+  return kind === 'phone' ? '手机号' : '链接'
+}
+
+/* -------------------------------------------------------------------------- */
+/* 多轮追问：仅调用 store.analyze()；history 由 Store 统一维护，组件不追加      */
+/* -------------------------------------------------------------------------- */
+
+const ASK_MIN_LENGTH = 10
+const ASK_MAX_LENGTH = 2000
+const ASK_NEAR_LIMIT = 1900
+
+const askText = ref('')
+
+const askTrimmedLength = computed(() => askText.value.trim().length)
+const askIsOverLimit = computed(() => askTrimmedLength.value > ASK_MAX_LENGTH)
+const askIsNearLimit = computed(
+  () => askTrimmedLength.value > ASK_NEAR_LIMIT && !askIsOverLimit.value,
+)
+const canSubmitAsk = computed(
+  () => askTrimmedLength.value >= ASK_MIN_LENGTH && askTrimmedLength.value <= ASK_MAX_LENGTH,
+)
+
+const askValidationMessage = computed(() => {
+  if (askIsOverLimit.value) {
+    return `已超出 2000 字上限 ${askTrimmedLength.value - ASK_MAX_LENGTH} 字，请精简后再提交。`
+  }
+  if (askTrimmedLength.value > 0 && askTrimmedLength.value < ASK_MIN_LENGTH) {
+    return `还需输入 ${ASK_MIN_LENGTH - askTrimmedLength.value} 个字，至少 10 个字才能提交。`
+  }
+  return ''
+})
+
+const askValidationTone = computed(() => (askIsOverLimit.value ? 'is-error' : 'is-hint'))
+
+/** 当前会话历史条数：>0 时提示本次报告已结合前序对话 */
+const historyCount = computed(() => store.history.length)
+
+async function submitAsk() {
+  if (!canSubmitAsk.value || store.isAnalyzing) return
+  // 仅当前追问成功且仍然有效时才清空输入；失败/取消/过期均保留用户输入
+  const ok = await store.analyze(askText.value)
+  if (ok) askText.value = ''
+}
+
 function typeLabel(type?: ScamType) {
   return type ? (scamTypeLabels.get(type) ?? '') : ''
 }
@@ -227,6 +317,9 @@ function restart() {
       </p>
       <p v-if="isDegraded" class="report-banner report-banner--degraded" role="status">
         当前结果由本地规则初步分析生成，未能完成 AI 深度分析，仅供参考。
+      </p>
+      <p v-if="result.summaryStatus === 'partial'" class="report-banner report-banner--partial" role="status">
+        本地核验已完成，但 AI 未能完成综合整理。以下结论为初步分析，尚未结合核验结果。
       </p>
 
       <div class="report-body">
@@ -276,6 +369,35 @@ function restart() {
           <p v-else class="report-empty">
             本次分析没有提取到具体可疑语句。可以对照下方建议，逐项核对对方身份、付款要求与链接来源。
           </p>
+        </section>
+
+        <section
+          v-if="hasVerify"
+          class="report-section verify"
+          aria-labelledby="verify-title"
+        >
+          <header class="report-section__head">
+            <h2 id="verify-title">本地核验结果</h2>
+            <span class="report-section__count">共 {{ verifyItems.length }} 条</span>
+          </header>
+          <ul class="evidence-list">
+            <li
+              v-for="(item, index) in verifyItems"
+              :key="`verify-${index}-${item.kind}-${verifyValueText(item)}`"
+              class="evidence-item"
+            >
+              <p class="evidence-item__text">{{ verifyValueText(item) }}</p>
+              <p class="evidence-item__reason">{{ item.detail }}</p>
+              <span class="verify-item__head">
+                <span class="evidence-item__tag">{{ verifyKindLabel(item.kind) }}</span>
+                <span
+                  class="verify-item__status"
+                  :data-status="item.status"
+                >{{ VERIFY_STATUS_META[item.status].label }}</span>
+                <span class="verify-item__note">{{ VERIFY_STATUS_META[item.status].note }}</span>
+              </span>
+            </li>
+          </ul>
         </section>
 
         <section class="report-section reasons" aria-labelledby="reasons-title">
@@ -335,6 +457,64 @@ function restart() {
           <p v-else class="report-empty">
             本次分析没有返回具体建议。请保持警惕，不要向陌生人转账，也不要提供验证码或密码。
           </p>
+        </section>
+
+        <section class="report-section ask" aria-labelledby="ask-title">
+          <header class="report-section__head">
+            <h2 id="ask-title">补充信息 / 继续追问</h2>
+          </header>
+          <p class="ask-note">
+            如有新线索或疑问，可以补充后重新分析；本次会结合当前会话中已完成的结论继续处理。
+            对话历史仅保存在当前页面运行期间的内存中，刷新页面或点击「重新检测」后即清空；
+            补充文本过长时，超出后端限制的部分不会被完整记住。
+          </p>
+          <p v-if="historyCount > 0" class="ask-history-tip" role="status">
+            当前会话已携带 {{ historyCount }} 条历史消息，本次分析将参考此前结论。
+          </p>
+
+          <label class="sr-only" for="ask-input">补充的线索或追问内容</label>
+          <textarea
+            id="ask-input"
+            v-model="askText"
+            class="ask__textarea"
+            rows="4"
+            placeholder="例如：对方还发了这些话 / 还想确认这个链接是否安全……"
+            :aria-invalid="askIsOverLimit ? 'true' : undefined"
+            :readonly="store.isAnalyzing"
+          ></textarea>
+
+          <div class="ask__meta">
+            <span
+              class="ask__counter"
+              :class="{ 'is-warn': askIsNearLimit, 'is-error': askIsOverLimit }"
+            >当前 {{ askTrimmedLength }} / {{ ASK_MAX_LENGTH }}</span>
+          </div>
+
+          <p
+            v-if="askValidationMessage"
+            class="ask__validation"
+            :class="askValidationTone"
+            role="status"
+          >
+            {{ askValidationMessage }}
+          </p>
+
+          <div class="ask__actions">
+            <button
+              type="button"
+              class="ask__submit"
+              :disabled="!canSubmitAsk || store.isAnalyzing"
+              :aria-busy="store.isAnalyzing"
+              @click="submitAsk"
+            >
+              {{ store.isAnalyzing ? '正在结合前序对话重新分析……' : '提交补充信息' }}
+            </button>
+          </div>
+
+          <div v-if="store.status === 'error' && store.error" class="ask__error" role="alert">
+            <p class="ask__error-title">未能完成分析</p>
+            <p class="ask__error-text">{{ store.error.message }}</p>
+          </div>
         </section>
 
         <section class="report-section related" aria-labelledby="related-title">
@@ -473,6 +653,12 @@ function restart() {
   color: var(--color-primary-strong);
 }
 
+.report-banner--partial {
+  margin-top: var(--space-3);
+  background-color: var(--color-primary-soft);
+  color: var(--color-primary-strong);
+}
+
 .report-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -493,16 +679,24 @@ function restart() {
   order: 3;
 }
 
-.reasons {
+.verify {
   order: 4;
 }
 
-.analysis {
+.reasons {
   order: 5;
 }
 
-.related {
+.analysis {
   order: 6;
+}
+
+.ask {
+  order: 7;
+}
+
+.related {
+  order: 8;
 }
 
 .overview-card {
@@ -694,6 +888,166 @@ function restart() {
   font-weight: 500;
   line-height: 18px;
   color: var(--color-primary-strong);
+}
+
+/* 本地核验结果：状态颜色为辅助，文字始终同步展示 */
+.verify-item__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.verify-item__status {
+  display: inline-block;
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.verify-item__status[data-status='matched'] {
+  background-color: var(--risk-medium-bg);
+  color: var(--risk-medium-text);
+}
+
+.verify-item__status[data-status='not_matched'] {
+  background-color: var(--color-primary-soft);
+  color: var(--color-primary-strong);
+}
+
+.verify-item__status[data-status='unavailable'] {
+  background-color: var(--risk-unknown-bg);
+  color: var(--risk-unknown-text);
+}
+
+.verify-item__note {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--color-text-secondary);
+}
+
+.verify .evidence-item__text {
+  overflow-wrap: anywhere;
+}
+
+.ask-note,
+.ask-history-tip {
+  margin-top: var(--space-3);
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--color-text-body-secondary);
+}
+
+.ask-history-tip {
+  color: var(--color-primary-strong);
+}
+
+.ask__textarea {
+  display: block;
+  width: 100%;
+  min-height: 120px;
+  margin-top: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 24px;
+  color: var(--color-text);
+  resize: vertical;
+}
+
+.ask__textarea:focus {
+  border-color: var(--color-primary);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--color-primary-soft);
+}
+
+.ask__meta {
+  margin-top: var(--space-2);
+}
+
+.ask__counter {
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--line-height-caption);
+  color: var(--color-text-secondary);
+}
+
+.ask__counter.is-warn {
+  color: var(--risk-medium-text);
+}
+
+.ask__counter.is-error {
+  color: var(--risk-high-text);
+}
+
+.ask__validation {
+  margin-top: var(--space-2);
+  font-size: 13px;
+  line-height: 21px;
+}
+
+.ask__validation.is-hint {
+  color: var(--color-text-secondary);
+}
+
+.ask__validation.is-error {
+  color: var(--risk-high-text);
+}
+
+.ask__actions {
+  margin-top: var(--space-4);
+}
+
+.ask__submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 44px;
+  border: none;
+  border-radius: var(--radius-md);
+  background-color: var(--color-primary-strong);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text-inverse);
+  cursor: pointer;
+  transition: background-color var(--transition-base);
+}
+
+.ask__submit:hover:not(:disabled) {
+  background-color: var(--color-primary-hover);
+}
+
+.ask__submit:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ask__error {
+  margin-top: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background-color: var(--risk-high-bg);
+}
+
+.ask__error-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--risk-high-text);
+}
+
+.ask__error-text {
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--risk-high-text);
 }
 
 .reason-item {
@@ -1025,9 +1379,10 @@ function restart() {
     grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
     grid-template-areas:
       'overview overview'
-      'evidences suggestions'
+      'evidences verify'
       'reasons suggestions'
-      'analysis related';
+      'analysis related'
+      'ask ask';
     align-items: start;
   }
 
@@ -1039,12 +1394,20 @@ function restart() {
     grid-area: evidences;
   }
 
+  .verify {
+    grid-area: verify;
+  }
+
   .reasons {
     grid-area: reasons;
   }
 
   .analysis {
     grid-area: analysis;
+  }
+
+  .ask {
+    grid-area: ask;
   }
 
   .suggestions {
